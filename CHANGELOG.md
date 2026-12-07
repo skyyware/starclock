@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.6 - 2026-12-01
+
+- Support MailPoet 5.47.0 for standard campaigns. Each Starclock occurrence still uses the plan's time zone, not each subscriber's local time.
+- Updating the plugin does not change MailPoet, approve a draft, or reactivate a plan.
+
 ## 0.2.5 - 2026-11-24
 
 - Added exact MailPoet 5.46.0 support for recurring standard campaigns. Other untested versions still block sending.

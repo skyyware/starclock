@@ -53,6 +53,10 @@ $body['content']['blocks'] = [['type' => 'text', 'text' => '<p>Synthetic reminde
 $master = $save->save(['type' => 'standard', 'subject' => 'Erinnerung an Dienstag', 'body' => json_encode($body),
     'sender_name' => 'Synthetic', 'sender_address' => 'sender@example.invalid', 'reply_to_name' => 'Synthetic', 'reply_to_address' => 'reply@example.invalid',
     'segments' => [['id' => $list->getId()]]]);
+$recipientLocalOptions = ['scheduleMode' => 'subscriber_timezone', 'scheduledLocalDate' => '2027-01-18', 'scheduledLocalTime' => '09:30'];
+if (MAILPOET_VERSION === '5.47.0') {
+    $master = $save->save(['id' => $master->getId(), 'options' => $recipientLocalOptions]);
+}
 $input = ['title' => 'Dienstags-Erinnerung', 'adapter' => 'mailpoet', 'template_id' => $master->getId(), 'weekday' => 1,
     'time' => '18:30', 'timezone' => 'Europe/Berlin', 'start_date' => '2026-01-01', 'window_minutes' => 60];
 $plan = $engine->save($input, 0, 0);
@@ -94,6 +98,12 @@ $run = $store->history($id)[0];
 $check('Native MailPoet handoff has receipt', $run['state'] === 'queued' && $run['external_id'] > 0 && !empty($run['receipt']));
 $check('Repeated tick does not duplicate', $engine->tick($now) === [] && count($store->history($id)) === 1);
 $copy = $c->get(NewslettersRepository::class)->findOneById($run['external_id']);
+if (MAILPOET_VERSION === '5.47.0') {
+    foreach ($recipientLocalOptions as $name => $value) {
+        $check("Master retains $name; recurring copy has no override", $master->getOptionValue($name) === $value && $copy->getOptionValue($name) === null);
+    }
+    $check('One occurrence creates one native queue and does not enqueue the master', $copy->getQueues()->count() === 1 && $master->getQueues()->isEmpty());
+}
 $check('Master unchanged and copy matches', $master->getStatus() === 'draft' && MailPoetAdapter::fingerprint($copy) === $plan['approved']['fingerprint']);
 $queued = array_map('intval', $GLOBALS['wpdb']->get_col($GLOBALS['wpdb']->prepare('SELECT subscriber_id FROM %i WHERE task_id=%d', $GLOBALS['wpdb']->prefix . 'mailpoet_scheduled_task_subscribers', $run['receipt'])));
 sort($queued);
