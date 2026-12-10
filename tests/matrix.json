@@ -1,6 +1,7 @@
 {
-  "mailpoet-current": {"wordpress": "7.1.5", "php": "8.3.36", "mailpoet": "5.47.0"},
-  "mailpoet-previous": {"wordpress": "7.1.5", "php": "8.3.36", "mailpoet": "5.46.0"},
+  "mailpoet-current": {"wordpress": "7.2", "php": "8.3.37", "mailpoet": "5.48.0"},
+  "mailpoet-previous": {"wordpress": "7.1.5", "php": "8.3.36", "mailpoet": "5.47.0"},
+  "mailpoet-546": {"wordpress": "7.1.5", "php": "8.3.36", "mailpoet": "5.46.0"},
   "wordpress-security": {"wordpress": "7.1.5", "php": "8.3.36", "mailpoet": "5.45.2"},
   "current": {"wordpress": "7.1.4", "php": "8.3.36", "mailpoet": "5.45.2"},
   "previous-current": {"wordpress": "7.1.4", "php": "8.3.36", "mailpoet": "5.45.1"},

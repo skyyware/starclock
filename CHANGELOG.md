@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.7 - 2026-12-10
+
+- Support MailPoet 5.48.0 for recurring standard campaigns on WordPress 7.2.
+- Blocked plans still require review and explicit activation. The update never replays a missed mailing.
+
 ## 0.2.6 - 2026-12-01
 
 - Support MailPoet 5.47.0 for standard campaigns. Each Starclock occurrence still uses the plan's time zone, not each subscriber's local time.

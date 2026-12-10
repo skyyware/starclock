@@ -54,7 +54,7 @@ $master = $save->save(['type' => 'standard', 'subject' => 'Erinnerung an Diensta
     'sender_name' => 'Synthetic', 'sender_address' => 'sender@example.invalid', 'reply_to_name' => 'Synthetic', 'reply_to_address' => 'reply@example.invalid',
     'segments' => [['id' => $list->getId()]]]);
 $recipientLocalOptions = ['scheduleMode' => 'subscriber_timezone', 'scheduledLocalDate' => '2027-01-18', 'scheduledLocalTime' => '09:30'];
-if (MAILPOET_VERSION === '5.47.0') {
+if (in_array(MAILPOET_VERSION, ['5.47.0', '5.48.0'], true)) {
     $master = $save->save(['id' => $master->getId(), 'options' => $recipientLocalOptions]);
 }
 $input = ['title' => 'Dienstags-Erinnerung', 'adapter' => 'mailpoet', 'template_id' => $master->getId(), 'weekday' => 1,
@@ -98,7 +98,7 @@ $run = $store->history($id)[0];
 $check('Native MailPoet handoff has receipt', $run['state'] === 'queued' && $run['external_id'] > 0 && !empty($run['receipt']));
 $check('Repeated tick does not duplicate', $engine->tick($now) === [] && count($store->history($id)) === 1);
 $copy = $c->get(NewslettersRepository::class)->findOneById($run['external_id']);
-if (MAILPOET_VERSION === '5.47.0') {
+if (in_array(MAILPOET_VERSION, ['5.47.0', '5.48.0'], true)) {
     foreach ($recipientLocalOptions as $name => $value) {
         $check("Master retains $name; recurring copy has no override", $master->getOptionValue($name) === $value && $copy->getOptionValue($name) === null);
     }

@@ -1,5 +1,11 @@
 # Verification results
 
+## MailPoet 5.48.0 - 10 December 2026
+
+Starclock 0.2.6 blocked MailPoet 5.48.0 on WordPress 7.2 and PHP 8.3.37 in an isolated installation before creating a plan. All 4,947 files in the [MailPoet archive](https://downloads.wordpress.org/plugin/mailpoet.5.48.0.zip) matched the [published SHA256 checksums](https://downloads.wordpress.org/plugin-checksums/mailpoet/5.48.0.json). All 4,127 files in the [WordPress archive](https://downloads.wordpress.org/release/wordpress-7.2.zip) matched the [core checksums](https://api.wordpress.org/core/checksums/1.0/?version=7.2&locale=en_US).
+
+The 0.2.7 release gate adds this combination to the eight earlier cases. It checks that the supported versions match the matrix exactly. The two latest MailPoet cases also check that subscriber-local scheduling options stay on the draft and the recurring copy has only one queue. These checks do not certify premium add-ons or email delivery.
+
 ## MailPoet 5.47.0 - 1 December 2026
 
 Starclock 0.2.5 rejected an actual MailPoet 5.47.0 installation on WordPress 7.1.5 and PHP 8.3.36 before any plan was created. All 4,935 files in the [release archive](https://downloads.wordpress.org/plugin/mailpoet.5.47.0.zip) matched the [published checksums](https://downloads.wordpress.org/plugin-checksums/mailpoet/5.47.0.json). The ZIP SHA256 is `3848fb49795846f1f90e2246c646aa1f3ecfe9a2b6435b343f81319501de3c93`.

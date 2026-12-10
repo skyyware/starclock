@@ -65,7 +65,7 @@ python3 bin/verify.py --case current \
   --wp /absolute/path/to/synthetic-wordpress \
   --php /absolute/path/to/php \
   --wp-cli /absolute/path/to/wp-cli.phar \
-  --package .runtime/dist/starclock-0.2.6.zip \
+  --package .runtime/dist/starclock-0.2.7.zip \
   --sandbox /absolute/path/to/isolation.sb
 ```
 

@@ -63,7 +63,14 @@ try {
     $check('The exact MailPoet 5.45.2 release is approved', MailPoetAdapter::compatibilityProblem('5.45.2') === null);
     $check('The exact MailPoet 5.46.0 release is approved', MailPoetAdapter::compatibilityProblem('5.46.0') === null);
     $check('The exact MailPoet 5.47.0 release is approved', MailPoetAdapter::compatibilityProblem('5.47.0') === null);
-    foreach (['', '5.45', '5.45.1-beta', '5.45.2-beta', '5.45.3', '5.46', '5.46.0-beta', '5.46.1', '5.47', '5.47.0-beta', '5.47.1', '6.0.0'] as $version) {
+    $check('The exact MailPoet 5.48.0 release is approved', MailPoetAdapter::compatibilityProblem('5.48.0') === null);
+    $matrix = json_decode(file_get_contents(__DIR__ . '/matrix.json'), true, 512, JSON_THROW_ON_ERROR);
+    $covered = array_unique(array_column($matrix, 'mailpoet'));
+    $approved = MailPoetAdapter::TESTED_VERSIONS;
+    sort($covered);
+    sort($approved);
+    $check('Every approved MailPoet version has an integration case', $approved === $covered);
+    foreach (['', '5.45', '5.45.1-beta', '5.45.2-beta', '5.45.3', '5.46', '5.46.0-beta', '5.46.1', '5.47', '5.47.0-beta', '5.47.1', '5.48', '5.48.0-beta', '5.48.1', '6.0.0'] as $version) {
         $check('Unverified version is not broadly approved: ' . $version, MailPoetAdapter::compatibilityProblem($version) !== null);
     }
     $plan['status'] = 'active';
