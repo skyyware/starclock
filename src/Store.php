@@ -9,10 +9,12 @@ final class Store
 {
     public readonly string $plans;
     public readonly string $runs;
+    public readonly string $attempts;
 
     public function __construct(private \wpdb $db)
     {
         $this->plans = $db->prefix . 'starclock_plans';
+        $this->attempts = $db->prefix . 'starclock_attempts';
         $this->runs = $db->prefix . 'starclock_runs';
     }
 
@@ -39,10 +41,19 @@ final class Store
             UNIQUE KEY occurrence (plan_id,occurrence),
             UNIQUE KEY external_id (adapter,external_id)
         ) $collation;");
+        dbDelta("CREATE TABLE {$this->attempts} (
+            receipt char(64) NOT NULL,
+            run_id bigint(20) unsigned NOT NULL,
+            state varchar(16) NOT NULL,
+            attempted_at bigint(20) unsigned NOT NULL,
+            PRIMARY KEY  (receipt),
+            KEY attempted_at (attempted_at),
+            KEY run_id (run_id)
+        ) $collation;");
         if ($this->db->last_error) {
             throw new RuntimeException('Die Starclock-Tabellen konnten nicht eingerichtet werden.');
         }
-        update_option('starclock_schema', 1, false);
+        update_option('starclock_schema', 2, false);
     }
 
     private function queryRows(string $sql): array
@@ -100,9 +111,14 @@ final class Store
         return $this->plan($id);
     }
 
+    private function lockName(string $key): string
+    {
+        return 'starclock_' . substr(hash('sha256', $this->plans . ':' . $key), 0, 40);
+    }
+
     public function locked(string $key, callable $callback): mixed
     {
-        $name = 'starclock_' . substr(hash('sha256', $this->plans . ':' . $key), 0, 40);
+        $name = $this->lockName($key);
         if ((int)$this->db->get_var($this->db->prepare('SELECT GET_LOCK(%s, 0)', $name)) !== 1) {
             throw new RuntimeException('Dieser Zeitplan wird gerade verarbeitet. Bitte gleich erneut versuchen.');
         }
@@ -146,7 +162,89 @@ final class Store
 
     public function pending(int $planId): array
     {
-        return $this->queryRows($this->db->prepare("SELECT * FROM {$this->runs} WHERE plan_id=%d AND state IN ('claimed','handing_over','queued','needs_review')", $planId));
+        return $this->queryRows($this->db->prepare("SELECT * FROM {$this->runs} WHERE plan_id=%d AND state IN ('claimed','handing_over','queued','needs_review','delivering')", $planId));
+    }
+
+    private function lockedConnection(): string
+    {
+        $query = $this->db->prepare(
+            'SELECT IF(@@SESSION.autocommit=1 AND IS_USED_LOCK(%s)=CONNECTION_ID(), CONNECTION_ID(), NULL)',
+            $this->lockName('plans')
+        );
+        $rows = $this->db->query($query);
+        $connection = $rows === 1 && $this->db->last_query === $query ? $this->db->get_var() : null;
+        if ($this->db->last_error !== '' || !(is_int($connection) || is_string($connection))
+            || !preg_match('/^[1-9][0-9]*$/D', (string)$connection)) {
+            throw new RuntimeException('Die Datenbanksperre ist nicht bestätigt. Bitte den Lauf prüfen.');
+        }
+        return (string)$connection;
+    }
+
+    public function assertExclusive(array $plan, array $run): void
+    {
+        $connection = $this->lockedConnection();
+        $probe = 'SET TRANSACTION READ ONLY';
+        if ($this->db->query($probe) !== 0 || $this->db->last_query !== $probe || $this->db->last_error !== '') {
+            throw new RuntimeException('Der Transaktionszustand ist nicht eindeutig. Bitte den Lauf prüfen.');
+        }
+        if ($this->plan($plan['id']) !== $plan || $this->run($run['id']) !== $run
+            || $this->lockedConnection() !== $connection) {
+            throw new RuntimeException('Die Reservierung ist nicht mehr eindeutig. Bitte den Lauf prüfen.');
+        }
+    }
+
+    public function guardHandoffs(array $plan, array $run): void
+    {
+        $others = $this->queryRows($this->db->prepare(
+            "SELECT * FROM {$this->runs} WHERE adapter='mailpoet' AND id<>%d
+            AND (occurrence=%s OR state IN ('queued','handing_over','claimed','needs_review'))",
+            $run['id'], $run['occurrence']
+        ));
+        foreach ($others as $other) {
+            if (in_array($other['state'], ['queued','handing_over','claimed','needs_review'], true)
+                || ($other['state'] !== 'skipped' && (($other['template_id'] ?? 0) === $plan['template_id']
+                    || ($other['content_hash'] ?? $other['fingerprint'] ?? '') === $run['content_hash']))) {
+                throw new RuntimeException('Ein anderer Lauf ist offen oder belegt bereits diesen Termin.');
+            }
+        }
+    }
+
+    public function remainingCapacity(int $now): int
+    {
+        $used = $this->db->get_var($this->db->prepare(
+            "SELECT COUNT(*) FROM {$this->attempts} WHERE attempted_at>%d", $now - 60
+        ));
+        if (!is_numeric($used) || $this->db->last_error) {
+            throw new RuntimeException('Das Versandlimit konnte nicht geprüft werden.');
+        }
+        return max(0, 30 - (int)$used);
+    }
+
+    public function reserve(array $plan, array $run, string $receipt, int $time): void
+    {
+        $this->assertExclusive($plan, $run);
+        if ($this->db->query($this->db->prepare(
+            "INSERT IGNORE INTO {$this->attempts} (receipt,run_id,state,attempted_at)
+            SELECT %s,%d,'reserved',%d FROM DUAL WHERE @@SESSION.autocommit=1 AND IS_USED_LOCK(%s)=CONNECTION_ID()",
+            $receipt, $run['id'], $time, $this->lockName('plans')
+        )) !== 1) {
+            throw new RuntimeException('Ein Versandversuch liegt bereits vor oder konnte nicht sicher gespeichert werden.');
+        }
+        $this->assertExclusive($plan, $run);
+    }
+
+    public function closeAttempts(int $id): void
+    {
+        if ($this->db->update($this->attempts, ['state' => 'closed'], ['run_id' => $id, 'state' => 'reserved']) === false) {
+            throw new RuntimeException('Der offene Versandversuch konnte nicht abgeschlossen werden.');
+        }
+    }
+
+    public function acknowledge(string $receipt): void
+    {
+        if ($this->db->update($this->attempts, ['state' => 'accepted'], ['receipt' => $receipt, 'state' => 'reserved']) !== 1) {
+            throw new RuntimeException('SMTP-Annahme nicht sicher gespeichert. Bitte den Lauf prüfen.');
+        }
     }
 
     public function writeRun(array $run): array

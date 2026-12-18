@@ -64,7 +64,7 @@ try:
         raise RuntimeError(f'Expected {matrix[args.case]}, got {report["environment"]}')
     safe_to_test = True
     report['checks']['unit'] = json.loads(run('unit', php + [str(candidate / 'tests/unit.php')]))
-    for name in ['integration', 'version-drift', 'handoff-failure', 'admin-security']:
+    for name in ['db-reservation', 'integration', 'version-drift', 'handoff-failure', 'admin-security']:
         report['checks'][name] = script(name, name + '.php')
     setup = script('race-setup', 'race-setup.php')
     env['STARCLOCK_RACE_PLAN'] = str(setup['plan_id'])
@@ -93,6 +93,19 @@ try:
     report['checks']['tick-evidence'] = script('tick-evidence', 'tick-evidence.php')
     report['checks']['inactive-mailpoet'] = json.loads(run('inactive-mailpoet', wp + ['--skip-plugins=mailpoet', 'eval',
         'require ' + json.dumps(str(candidate / 'tests/inactive-mailpoet.php')) + ';']))
+    report['checks']['direct'] = script('direct', 'direct.php')
+    env['STARCLOCK_DIRECT_PLAN'] = str(report['checks']['direct']['plan'])
+    env['STARCLOCK_DIRECT_PHASE'] = 'arm'
+    script('direct-arm', 'direct-race.php')
+    env['STARCLOCK_DIRECT_PHASE'] = 'race'
+    command = wp + ['eval', 'require ' + json.dumps(str(candidate / 'tests/direct-race.php')) + ';']
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        jobs = [pool.submit(run, f'direct-{index}', command) for index in range(8)]
+        captures = [entry for job in jobs for entry in json.loads(job.result())]
+    if len(captures) != 2 or len(set(captures)) != 2:
+        raise RuntimeError('Concurrent direct mail produced missing or duplicate captures')
+    env['STARCLOCK_DIRECT_PHASE'] = 'verify'
+    report['checks']['direct-race'] = script('direct-result', 'direct-race.php')
     report['passed'] = True
 except Exception as error:
     report['error'] = str(error)

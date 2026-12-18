@@ -10,5 +10,10 @@ if (!has_filter('pre_wp_mail') || !has_filter('pre_http_request')
 if (is_plugin_active('starclock/starclock.php')) {
     throw new RuntimeException('Keep Starclock inactive during controlled-time integration tests.');
 }
+$server = $GLOBALS['wpdb']->get_var('SELECT VERSION()');
+if (!is_string($server) || !preg_match('/^(\d+\.\d+\.\d+)(?:[-+].*)?$/D', $server, $matches)) {
+    throw new RuntimeException('Unknown database version.');
+}
 echo json_encode(['wordpress' => get_bloginfo('version'), 'php' => PHP_VERSION,
+    'database' => (stripos($server, 'MariaDB') !== false ? 'MariaDB ' : 'MySQL ') . $matches[1],
     'mailpoet' => defined('MAILPOET_VERSION') ? MAILPOET_VERSION : null]) . "\n";

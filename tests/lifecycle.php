@@ -4,10 +4,11 @@ declare(strict_types=1);
 require_once __DIR__ . '/isolation.php';
 starclock_require_isolation();
 require_once __DIR__ . '/../src/load.php';
+require_once __DIR__ . '/LegacyAdapter.php';
 
 use MailPoet\DI\ContainerWrapper;
 use MailPoet\Newsletter\NewslettersRepository;
-use Starclock\{Engine, MailPoetAdapter, Store};
+use Starclock\{Engine, LegacyAdapter, Store};
 
 $checks = [];
 $check = static function (string $name, bool $ok) use (&$checks): void {
@@ -26,7 +27,7 @@ $rejects = static function (callable $action): bool {
 };
 $db = $GLOBALS['wpdb'];
 $store = new Store($db);
-$adapter = new MailPoetAdapter();
+$adapter = new LegacyAdapter();
 $engine = new Engine($store, ['mailpoet' => $adapter], WP_HOME, true);
 $source = array_values(array_filter($store->plans(), static fn(array $plan): bool => isset($plan['template_id'])))[0];
 $source['title'] = 'Synthetic lifecycle ' . bin2hex(random_bytes(4));

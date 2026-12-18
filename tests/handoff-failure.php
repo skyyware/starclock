@@ -4,11 +4,12 @@ declare(strict_types=1);
 require_once __DIR__ . '/isolation.php';
 starclock_require_isolation();
 require_once __DIR__ . '/../src/load.php';
+require_once __DIR__ . '/LegacyAdapter.php';
 
 final class LostReceipt implements Starclock\Adapter
 {
-    private Starclock\MailPoetAdapter $inner;
-    public function __construct() { $this->inner = new Starclock\MailPoetAdapter(); }
+    private Starclock\LegacyAdapter $inner;
+    public function __construct() { $this->inner = new Starclock\LegacyAdapter(); }
     public function id(): string { return 'mailpoet'; }
     public function label(): string { return 'MailPoet'; }
     public function available(): void { $this->inner->available(); }

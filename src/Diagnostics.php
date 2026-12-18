@@ -37,10 +37,8 @@ final class Diagnostics
                 $usesMailPoet = array_filter($plans, static fn(array $plan): bool => $plan['adapter'] === 'mailpoet');
                 $updates = get_site_transient('update_plugins');
                 $offered = $updates->response['mailpoet/mailpoet.php']->new_version ?? null;
-                if ($usesMailPoet && is_string($offered) && MailPoetAdapter::compatibilityProblem($offered)) {
-                    $recommended[] = 'Das angebotene MailPoet-Update ' . $offered . ' ist noch nicht mit Starclock geprüft. '
-                        . 'Vor dem Update die Kompatibilität testen und Starclock aktualisieren. '
-                        . 'Ungeprüfte Versionen stoppen den automatischen Versand; Sicherheitsupdates werden nicht blockiert.';
+                if ($usesMailPoet && is_string($offered) && $offered !== '') {
+                    $recommended[] = 'MailPoet-Update ' . $offered . ' vorab mit Vorlage, Empfängerauswahl und Abmeldung testen.';
                 }
             }
         } catch (Throwable $error) {

@@ -1,5 +1,9 @@
 # Verification results
 
+## Direct SMTP candidate
+
+The direct suite compares consent and membership, personalized multipart messages, unsubscribe URLs, recipient boundaries, competing schedules and recovery after ambiguous acceptance. The race test starts eight processes. The synthetic SMTP capture never opens a network connection. Historical results below apply only to the named releases. The current release requires fresh reports for the exact ZIP and test suite.
+
 ## MailPoet 5.48.0 - 10 December 2026
 
 Starclock 0.2.6 blocked MailPoet 5.48.0 on WordPress 7.2 and PHP 8.3.37 in an isolated installation before creating a plan. All 4,947 files in the [MailPoet archive](https://downloads.wordpress.org/plugin/mailpoet.5.48.0.zip) matched the [published SHA256 checksums](https://downloads.wordpress.org/plugin-checksums/mailpoet/5.48.0.json). All 4,127 files in the [WordPress archive](https://downloads.wordpress.org/release/wordpress-7.2.zip) matched the [core checksums](https://api.wordpress.org/core/checksums/1.0/?version=7.2&locale=en_US).

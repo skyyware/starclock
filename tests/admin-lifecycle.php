@@ -4,8 +4,9 @@ declare(strict_types=1);
 require_once __DIR__ . '/isolation.php';
 starclock_require_isolation();
 require_once __DIR__ . '/../src/load.php';
+require_once __DIR__ . '/LegacyAdapter.php';
 
-$engine = new Starclock\Engine(new Starclock\Store($GLOBALS['wpdb']), ['mailpoet' => new Starclock\MailPoetAdapter()], WP_HOME, true);
+$engine = new Starclock\Engine(new Starclock\Store($GLOBALS['wpdb']), ['mailpoet' => new Starclock\LegacyAdapter()], WP_HOME, true);
 $admin = new Starclock\Admin($engine, dirname(__DIR__) . '/starclock.php');
 $users = get_users(['role' => 'administrator', 'number' => 1]);
 wp_set_current_user($users[0]->ID);

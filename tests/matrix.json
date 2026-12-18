@@ -1,11 +1,13 @@
 {
-  "mailpoet-current": {"wordpress": "7.2", "php": "8.3.37", "mailpoet": "5.48.0"},
-  "mailpoet-previous": {"wordpress": "7.1.5", "php": "8.3.36", "mailpoet": "5.47.0"},
-  "mailpoet-546": {"wordpress": "7.1.5", "php": "8.3.36", "mailpoet": "5.46.0"},
-  "wordpress-security": {"wordpress": "7.1.5", "php": "8.3.36", "mailpoet": "5.45.2"},
-  "current": {"wordpress": "7.1.4", "php": "8.3.36", "mailpoet": "5.45.2"},
-  "previous-current": {"wordpress": "7.1.4", "php": "8.3.36", "mailpoet": "5.45.1"},
-  "baseline": {"wordpress": "7.1.4", "php": "8.3.36", "mailpoet": "5.44.0"},
-  "previous": {"wordpress": "7.0.4", "php": "8.4.27", "mailpoet": "5.35.1"},
-  "regression": {"wordpress": "7.0.4", "php": "8.4.27", "mailpoet": "5.39.0"}
+  "mailpoet-current": {"wordpress": "7.2", "php": "8.3.37", "mailpoet": "5.48.0", "database": "MariaDB 10.11.20"},
+  "mariadb-101119": {"wordpress": "7.2", "php": "8.3.37", "mailpoet": "5.48.0", "database": "MariaDB 10.11.19"},
+  "mysql-current": {"wordpress": "7.2", "php": "8.3.37", "mailpoet": "5.48.0", "database": "MySQL 8.4.13"},
+  "mailpoet-previous": {"wordpress": "7.1.5", "php": "8.3.36", "mailpoet": "5.47.0", "database": "MariaDB 13.1.2"},
+  "mailpoet-546": {"wordpress": "7.1.5", "php": "8.3.36", "mailpoet": "5.46.0", "database": "MariaDB 13.1.2"},
+  "wordpress-security": {"wordpress": "7.1.5", "php": "8.3.36", "mailpoet": "5.45.2", "database": "MariaDB 13.1.2"},
+  "current": {"wordpress": "7.1.4", "php": "8.3.36", "mailpoet": "5.45.2", "database": "MariaDB 13.1.2"},
+  "previous-current": {"wordpress": "7.1.4", "php": "8.3.36", "mailpoet": "5.45.1", "database": "MariaDB 13.1.2"},
+  "baseline": {"wordpress": "7.1.4", "php": "8.3.36", "mailpoet": "5.44.0", "database": "MariaDB 13.1.2"},
+  "previous": {"wordpress": "7.0.4", "php": "8.4.27", "mailpoet": "5.35.1", "database": "MariaDB 13.1.2"},
+  "regression": {"wordpress": "7.0.4", "php": "8.4.27", "mailpoet": "5.39.0", "database": "MariaDB 13.1.2"}
 }

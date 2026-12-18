@@ -1,12 +1,24 @@
 # Adapter contract
 
+## MailPoet as a source
+
+The reserved `mailpoet` registration implements `Source`. It can inspect a draft and stop or read old campaigns. The production source has no duplicate or enqueue method. The filter rejects owned legacy campaigns even if a worker resumes after the upgrade. Unknown campaigns pass through.
+
+`Audience` compares the provider selection with current subscriber and membership records. A recipient must have a personal link token and a unique address. The standard suppression filter can remove that contact. A new contact, replacement or ambiguous lookup fails closed. The next check reads the membership immediately before reservation. The transport constructs one MIME message with one destination and checks the actual headers and envelope after personalization. A local capture never opens a network connection.
+
+A unique plan occurrence, an exclusive connection lock and the per-recipient reservation precede SMTP submission. Accepted, skipped and unresolved attempts remain distinguishable. A clean batch boundary allows the next worker to continue. An interruption during handoff requires manual reconciliation. No automatic retry can resolve an unknown server response.
+
+The guard checks that the current connection owns the plan lock with autocommit enabled. It sets only the next transaction to read-only immediately before reading the plan. Both MySQL and MariaDB reject that statement inside an open transaction. The guard checks the run and connection again. The insert also checks lock ownership; a reconnect or an unknown result cannot authorize SMTP. The guard never commits or rolls back another caller's transaction.
+
+## Other providers
+
 An extension implements `Starclock\Adapter` and registers it through the `starclock_adapters` WordPress filter. The registry key must match `id()`. Do not overwrite an existing registration.
 
 | Method | Contract |
 | --- | --- |
 | `id()` | Stable key containing lowercase letters, digits, underscores, or hyphens. Maximum 40 characters. |
 | `label()` | Name displayed in the template selector. |
-| `available()` | Checks dependencies and tested versions. Throws an exception when the configuration is unsupported. |
+| `available()` | Checks required provider capabilities. Throws an exception when the configuration is unsupported. |
 | `choices()` | List of positive integer `id` values and readable `label` values. Offers unpublished templates only. |
 | `inspect()` | Returns `fingerprint`, `subject`, `sender`, `reply_to`, and `lists`. The fingerprint covers content, recipient selection, and sender, but not changing list membership. With `requireDraft=false`, it also checks a copy that has already been handed off. |
 | `duplicate()` | Creates an unsent draft. Does not queue or send mail. |
@@ -22,4 +34,4 @@ Plan mutations and ticks share the database lock. Archive first pauses the plan 
 
 The MailPoet worker persists `in_progress` before selecting a recipient batch. The adapter refreshes the native scheduled task before and after pausing it. A batch that already passed the guard therefore prevents a successful archive until the worker releases it. The release matrix tests both stale cached state and archive attempts inside the actual worker. Transport acceptance that happened earlier is not reversible.
 
-The MailPoet adapter uses internal classes because the public API does not provide a suitable recurring standard campaign. `MailPoetAdapter::TESTED_VERSIONS` contains the exact version list. Adding a version requires a passing integration test with the real MailPoet queue and its recipient filter.
+MailPoet integrations depend on provider capabilities. Test the actual update against a fresh isolated database before releasing. Keep old handoff behavior in the isolated test fixture only.

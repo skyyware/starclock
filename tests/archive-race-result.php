@@ -4,9 +4,10 @@ declare(strict_types=1);
 require_once __DIR__ . '/isolation.php';
 starclock_require_isolation();
 require_once __DIR__ . '/../src/load.php';
+require_once __DIR__ . '/LegacyAdapter.php';
 
 $store = new Starclock\Store($GLOBALS['wpdb']);
-$adapter = new Starclock\MailPoetAdapter();
+$adapter = new Starclock\LegacyAdapter();
 $engine = new Starclock\Engine($store, ['mailpoet' => $adapter], WP_HOME, true);
 $plan = $store->plan((int)getenv('STARCLOCK_RACE_PLAN'));
 $now = new DateTimeImmutable('2026-12-21 18:30 Europe/Berlin');

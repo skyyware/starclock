@@ -4,8 +4,17 @@ import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-REQUIRED_CHECKS = {'unit', 'integration', 'handoff-failure', 'admin-security', 'concurrent-ticks',
+REQUIRED_CHECKS = {'unit', 'db-reservation', 'direct', 'direct-race', 'integration', 'handoff-failure', 'admin-security', 'concurrent-ticks',
                    'concurrent-reservations', 'tick-evidence', 'inactive-mailpoet', 'archive-race', 'lifecycle', 'admin-lifecycle', 'diagnostics', 'version-drift'}
+RESERVATION_CHECKS = {
+    'No named lock denies reservation', 'Lock on another connection denies reservation',
+    'Idle owner can persist a reservation', 'Disabled autocommit denies reservation',
+    'Lock lost at insertion denies reservation', 'Owner can reserve after refused probes', 'Named lock released',
+    *(mode + suffix for mode in ('READ ONLY', 'READ WRITE')
+      for suffix in (' transaction denies reservation', ' transaction was not ended by the guard')),
+    *('Indeterminate connection result denies reservation: ' + kind for kind in ('missing', 'null', 'malformed')),
+    *('Indeterminate transaction probe denies reservation: ' + kind for kind in ('missing', 'unexpected', 'substituted')),
+}
 
 
 def suite_hash():
@@ -27,6 +36,8 @@ def check(package_hash, reports, matrix, expected_suite):
             raise ValueError('Test suite or dependency versions changed; rerun verification.')
         if set(report.get('checks', {})) != REQUIRED_CHECKS:
             raise ValueError('Required checks are missing.')
+        if not RESERVATION_CHECKS.issubset(report['checks']['db-reservation'].get('checks', {})):
+            raise ValueError('Database reservation evidence is incomplete.')
         for name, result in {**report['checks'], 'closeout': report.get('closeout')}.items():
             if name == 'concurrent-reservations':
                 if result != {'winner': 1, 'duplicates': 7}:

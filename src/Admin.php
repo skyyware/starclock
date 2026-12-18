@@ -10,6 +10,7 @@ final class Admin
     private const DAYS = [1 => 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'];
     private const STATES = ['paused' => 'Pausiert', 'ready' => 'Geprüft', 'active' => 'Aktiv', 'needs_review' => 'Prüfung nötig',
         'claimed' => 'Reserviert', 'handing_over' => 'Übergabe offen', 'queued' => 'An MailPoet übergeben', 'skipped' => 'Ausgelassen',
+        'delivering' => 'Versand läuft', 'accepted' => 'Vom SMTP-Server angenommen', 'suppressed' => 'Keine berechtigten Empfänger',
         'expired' => 'Zeitfenster abgelaufen', 'completed' => 'In MailPoet abgeschlossen', 'cancelled' => 'Abgebrochen', 'closed' => 'Geschlossen',
         'archived' => 'Archiviert'];
 
@@ -25,14 +26,14 @@ final class Admin
         add_action('admin_post_starclock', [$this, 'submit']);
         add_action('admin_enqueue_scripts', function (string $hook): void {
             if ($hook === 'toplevel_page_starclock') {
-                wp_enqueue_style('starclock-admin', plugins_url('assets/admin.css', $this->file), [], '0.2.7');
+                wp_enqueue_style('starclock-admin', plugins_url('assets/admin.css', $this->file), [], '0.3.0');
             }
         });
     }
 
     public static function authorized(): bool
     {
-        return current_user_can('manage_options') && (!defined('MAILPOET_VERSION') || current_user_can('mailpoet_manage_emails'));
+        return current_user_can('manage_options') && (!class_exists(\MailPoet\DI\ContainerWrapper::class) || current_user_can('mailpoet_manage_emails'));
     }
 
     public function submit(): void
@@ -204,7 +205,7 @@ final class Admin
         }
         echo '</div>';
         if ($plan['status'] === 'ready') {
-            echo '<p class="sc-help">Aktivieren erlaubt wiederkehrende echte E-Mails an die gewählten Listen. Neue bestätigte Kontakte sind beim nächsten Lauf dabei. Abmeldungen verwaltet MailPoet.</p>';
+            echo '<p class="sc-help">Aktivieren erlaubt Starclock den wiederkehrenden SMTP-Versand an die gewählten Listen. Neue bestätigte Kontakte sind beim nächsten Lauf dabei. Abmeldungen verwaltet MailPoet.</p>';
         }
         echo '</section>';
     }
@@ -286,13 +287,17 @@ final class Admin
             if ($run['external_id'] && $run['adapter'] === 'mailpoet') {
                 echo '<a href="' . esc_url(admin_url('admin.php?page=mailpoet-newsletters#/')) . '">In MailPoet prüfen · ' . esc_html((string)$run['external_id']) . '</a>';
             }
+            if (isset($run['accepted'])) {
+                echo '<p>' . (int)$run['accepted'] . ' angenommen, ' . (int)$run['excluded'] . ' ausgeschlossen, '
+                    . count($run['remaining'] ?? []) . ' offen</p>';
+            }
             if (!empty($run['message'])) {
                 echo '<p>' . esc_html($run['message']) . '</p>';
             }
             echo '</li>';
         }
         echo '</ul><p class="sc-help">' . ($runs
-            ? '„An MailPoet übergeben“ bestätigt die Übergabe, nicht die Zustellung. Versanddetails stehen in MailPoet.'
+            ? 'Die Annahme durch den Server bestätigt noch keinen Eingang im Postfach.'
             : 'Für diesen Zeitplan liegen keine Läufe vor.') . '</p></section>';
     }
 

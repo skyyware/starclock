@@ -29,11 +29,17 @@ php /path/to/wp-cli.phar --path=/path/to/synthetic-wordpress eval 'require "/pat
 
 Do not use `eval-file`. WP-CLI prepends code to the file, which breaks `strict_types`. The `eval` command loads the file through `require`, so PHP checks it normally.
 
-The test creates uniquely marked lists, contacts, templates, and run receipts. The real MailPoet worker selects recipients. A subsequent test filter removes all recipients before the blocked transport. Test schedules end paused. After the test, check for pending jobs owned by the test and stop the isolated database process. Keep the evidence. Do not clean up unrelated data.
+The direct suite uses only uniquely named synthetic contacts. The capture object accepts a single test recipient on the approved domain. It inspects the SMTP envelope and MIME headers. The OS still denies network access. The mixed-list case inserts one reserved invalid address to verify rejection before any handoff. The package excludes the test capture and legacy worker fixture.
+
+Use `tests/direct.php` for the SMTP path. It covers confirmation, opt-outs, late suppression, personalization, subscription URLs, changed drafts, competing schedules, transport failures and restarts. Eight separate WP-CLI processes use `tests/direct-race.php`. Their combined captures must match exactly two unique recipients.
+
+For an additional volume test, pass the returned synthetic plan and list IDs as `STARCLOCK_VOLUME_PLAN` and `STARCLOCK_VOLUME_LIST` to `tests/volume.php`. Use step -1 in `STARCLOCK_VOLUME_STEP` to prepare 948 contacts, then run one new isolated CLI process per simulated minute starting at zero. Compare the combined digests with the initial set. Verify an extra tick is empty. Run `tests/closeout.php` even after interruption. Discard the isolated database only after checking the evidence.
+
+The legacy test creates uniquely marked lists, contacts, templates, and run receipts. The real MailPoet worker selects recipients. A subsequent test filter removes all recipients before the blocked transport. Test schedules end paused. After the test, check for pending jobs owned by the test and stop the isolated database process. Keep the evidence. Do not clean up unrelated data.
 
 `tests/handoff-failure.php` causes a failure after MailPoet has created a real queue. `tests/admin-security.php` checks permissions and nonces. `tests/concurrency.php` reserves the synthetic schedule specified by `STARCLOCK_RACE_PLAN`. `tests/tick-race.php` runs the full tick at a controlled test time. Run concurrent calls only in the same isolated test system. Afterwards, pause the test campaign. Keep the operating-system transport block active throughout.
 
-The temporary `STARCLOCK_ALLOW_NONPRODUCTION` constant permits activation only for separately protected tests. It does not block sending and must not be used on a customer's staging site.
+The temporary `STARCLOCK_ALLOW_NONPRODUCTION` constant cannot enable SMTP. Use only a synthetic installation with transport blocked at the operating system. Never run these tests on a customer site.
 
 ## Verify a release
 
@@ -41,7 +47,7 @@ The WordPress owner maintains the product and its demo together. Run this proced
 
 1. Confirm the current installation versions with the installation owner. Update `tests/matrix.json` when a required combination changes. Keep customer mappings and demo addresses in the private WordPress repository.
 2. Update the plugin version, README version and installation filename, CSS cache version, changelog, and relevant documentation. Build the candidate with `python3 bin/package.py`.
-3. Run every matrix case against a separate synthetic database. Use the exact PHP, WordPress, and MailPoet versions from the matrix. Run cases sequentially when they share a database server. Keep the OS transport block in place throughout.
+3. Run every matrix case against a separate synthetic database. Match all four fields in the matrix: PHP, WordPress, MailPoet, and database engine and version. Run cases sequentially when they share a database server. Keep the OS transport block in place throughout.
 4. Check the actual installed ZIP: activate, deactivate, reactivate, and compare every installed file with the archive. Inspect the admin at desktop and narrow widths. Verify missing MailPoet, invalid forms, and permission denial.
 5. Run `python3 tests/release-gate.py`. Then run `python3 bin/release_check.py` with the ZIP path followed by one successful report path for each case in `tests/matrix.json`. Do not omit the new dependency case or substitute a report from another ZIP. Changed package bytes, suite, dependency versions, missing checks, or incomplete closeout invalidate the evidence.
 6. Install the same candidate ZIP on the maintained demo. Record its previous version and active plugin order first. Keep MailPoet absent or inactive, schedules paused, and the nonproduction override absent. Compare installed files and verify the actual admin. Do not change unrelated plugins, users, settings, or content.
@@ -56,6 +62,8 @@ The ZIP has normalized timestamps for reproducible hashes. If installing by dire
 
 ### Run a matrix case
 
+The database reservation test must pass on both engines. It checks read-only and read-write transactions, disabled autocommit, another connection's lock, lock loss during insertion, unknown results and cleanup. A passing MariaDB report does not stand in for MySQL, or vice versa.
+
 Provision a fresh installation with the guards above and activate only its exact MailPoet version. Starclock must remain inactive while the tests use controlled dates. Set `WP_HOME` and `WP_SITEURL` to `http://starclock-test.invalid`. Never copy a customer database.
 
 On macOS, pass the sandbox profile that denies outbound networking and permits only the private database socket:
@@ -65,7 +73,7 @@ python3 bin/verify.py --case current \
   --wp /absolute/path/to/synthetic-wordpress \
   --php /absolute/path/to/php \
   --wp-cli /absolute/path/to/wp-cli.phar \
-  --package .runtime/dist/starclock-0.2.7.zip \
+  --package .runtime/dist/starclock-0.3.0.zip \
   --sandbox /absolute/path/to/isolation.sb
 ```
 
@@ -73,7 +81,7 @@ On Linux, run the command inside the restricted `systemd-run` process described 
 
 The runner covers scheduling, native MailPoet integration, lost receipts, admin permissions, confirmed deletion, archive and restoration, eight concurrent ticks, eight concurrent reservations, competing archive/tick processes, inactive MailPoet, and retained internal tick evidence. Lifecycle tests check cached versus fresh worker state and attempt archive inside a real recipient batch. It pauses synthetic schedules and checks owned pending handoffs, cron events, and send statistics even after a test failure. After the final case, stop the private database process and retain its evidence. A successful handoff does not prove SMTP acceptance or receipt.
 
-Consecutive-week tests use native MailPoet campaigns and receipts. They set the first synthetic task to completed without transport, then verify the next Monday, current list membership, and repeated ticks. The dependency-drift test injects an unverified adapter version, restores compatibility without automatic activation, refuses a manually sent master, and resumes only after explicit review with a separate draft. It verifies no catch-up and no renewed permission for the completed campaign. This proves scheduler and provider-state handling, not actual email delivery or a real provider upgrade transaction.
+Legacy consecutive-week tests use native MailPoet campaigns and receipts. They set the first synthetic task to completed without transport, then verify the next Monday, current list membership, and repeated ticks. The dependency-drift test injects an adapter missing a required capability version, restores compatibility without automatic activation, refuses a manually sent master, and resumes only after explicit review with a separate draft. It verifies no catch-up and no renewed permission for the completed campaign. This proves scheduler and provider-state handling, not actual email delivery or a real provider upgrade transaction.
 
 The diagnostics check covers missing legacy ticks, blocked-plan errors, admin authorization and escaping, native Site Health, unknown-version rejection, and offered-update warnings. It restores its synthetic update offer, current user, and diagnostic options. Do not change automatic-update policy to make a compatibility test pass.
 

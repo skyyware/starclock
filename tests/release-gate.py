@@ -4,13 +4,14 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'bin'))
-from release_check import check, REQUIRED_CHECKS
+from release_check import check, REQUIRED_CHECKS, RESERVATION_CHECKS
 
 
 class ReleaseGateTest(unittest.TestCase):
     def setUp(self):
         self.matrix = {'one': {'wordpress': '7.1.4', 'php': '8.3.36', 'mailpoet': '5.44.0'}}
         checks = {name: {'checks': {'verified': True}} for name in REQUIRED_CHECKS}
+        checks['db-reservation'] = {'checks': dict.fromkeys(RESERVATION_CHECKS, True)}
         checks['concurrent-reservations'] = {'winner': 1, 'duplicates': 7}
         self.report = {'case': 'one', 'passed': True, 'package_sha256': 'package', 'suite_sha256': 'suite',
                        'environment': self.matrix['one'], 'checks': checks, 'closeout': {'checks': {'paused': True}}}
@@ -37,6 +38,11 @@ class ReleaseGateTest(unittest.TestCase):
 
     def test_duplicate_campaigns(self):
         self.report['checks']['concurrent-reservations']['winner'] = 2
+        with self.assertRaises(ValueError):
+            check('package', [self.report], self.matrix, 'suite')
+
+    def test_partial_database_proof(self):
+        del self.report['checks']['db-reservation']['checks']['READ ONLY transaction denies reservation']
         with self.assertRaises(ValueError):
             check('package', [self.report], self.matrix, 'suite')
 

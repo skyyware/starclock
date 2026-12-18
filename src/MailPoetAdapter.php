@@ -8,13 +8,14 @@ use MailPoet\API\JSON\v1\SendingQueue;
 use MailPoet\DI\ContainerWrapper;
 use MailPoet\Newsletter\Sending\ScheduledTasksRepository;
 use MailPoet\Entities\NewsletterEntity;
-use MailPoet\Newsletter\NewsletterSaveController;
 use MailPoet\Newsletter\NewslettersRepository;
 use RuntimeException;
 
-final class MailPoetAdapter implements Adapter
+class MailPoetAdapter implements Source
 {
-    public const TESTED_VERSIONS = ['5.35.1', '5.39.0', '5.44.0', '5.45.1', '5.45.2', '5.46.0', '5.47.0', '5.48.0'];
+    public function __construct(public readonly SmtpTransport $transport = new SmtpTransport())
+    {
+    }
 
     public function id(): string
     {
@@ -28,28 +29,33 @@ final class MailPoetAdapter implements Adapter
 
     public function available(): void
     {
-        if (!defined('MAILPOET_VERSION') || !class_exists(ContainerWrapper::class)) {
+        if (!class_exists(ContainerWrapper::class)) {
             throw new RuntimeException('MailPoet ist nicht aktiv. Der Zeitplan bleibt pausiert.');
         }
-        if ($problem = self::compatibilityProblem(MAILPOET_VERSION)) {
-            throw new RuntimeException($problem);
+        foreach ([
+            NewslettersRepository::class => ['findOneById', 'refresh', 'findDraftByTypes'],
+            \MailPoet\Segments\SegmentSubscribersRepository::class => ['getSubscriberIdsInSegment'],
+            \MailPoet\Subscribers\SubscribersRepository::class => ['findOneById', 'refresh'],
+            \MailPoet\Newsletter\Renderer\Renderer::class => ['render'],
+            \MailPoet\Newsletter\Shortcodes\Shortcodes::class => ['setNewsletter', 'setSubscriber', 'setQueue', 'replace'],
+            \MailPoet\Subscription\Blacklist::class => ['isBlacklisted'],
+            \MailPoet\Subscription\SubscriptionUrlFactory::class => ['getConfirmUnsubscribeUrl', 'getUnsubscribeUrl'],
+        ] as $class => $methods) {
+            foreach ($methods as $method) {
+                if (!method_exists($class, $method)) {
+                    throw new RuntimeException('Eine benötigte MailPoet-Funktion fehlt. Bitte die Schnittstellen prüfen.');
+                }
+            }
         }
     }
 
-    public static function compatibilityProblem(string $version): ?string
-    {
-        return in_array($version, self::TESTED_VERSIONS, true) ? null
-            : 'MailPoet ' . $version . ' ist mit dieser Starclock-Version noch nicht geprüft. Versand gesperrt. '
-                . 'Starclock aktualisieren oder die Kompatibilität prüfen lassen; danach Vorlage und Zeitplan erneut prüfen und aktivieren.';
-    }
-
-    private function service(string $class): object
+    protected function service(string $class): object
     {
         $this->available();
         return ContainerWrapper::getInstance()->get($class);
     }
 
-    private function mail(int $id): NewsletterEntity
+    protected function mail(int $id): NewsletterEntity
     {
         $repo = $this->service(NewslettersRepository::class);
         $mail = $repo->findOneById($id);
@@ -80,6 +86,51 @@ final class MailPoetAdapter implements Adapter
     public function inspect(int $templateId, bool $requireDraft = true): array
     {
         $mail = $this->mail($templateId);
+        $details = $this->metadata($mail, $requireDraft);
+        $source = new Audience($mail);
+        $source->verifyLists();
+        $details['content_hash'] = $details['fingerprint'];
+        $details['delivery'] = $this->transport->profile($mail);
+        $details['fingerprint'] = hash('sha256', 'smtp-v1|' . $details['content_hash'] . '|' . $details['delivery']);
+        return $details;
+    }
+
+    public function audience(int $id, array $approved): Audience
+    {
+        $mail = $this->mail($id);
+        $source = new Audience($mail);
+        $source->verifyLists();
+        if (!hash_equals($approved['content_hash'], $this->metadata($mail, true)['fingerprint'])
+            || !hash_equals($approved['delivery'], $this->transport->profile($mail))) {
+            throw new RuntimeException('Vorlage oder Versandweg hat sich geändert. Bitte erneut prüfen.');
+        }
+        return $source;
+    }
+
+    public function preflight(int $id, array $approved): void
+    {
+        try {
+            $audience = $this->audience($id, $approved);
+            $snapshot = $audience->snapshot($this->transport);
+            $letter = new Letter($audience->mail);
+            foreach ($snapshot as $subscriberId => $identity) {
+                $sample = $audience->subscriber($subscriberId, $identity);
+                if ($sample) {
+                    $letter->forSubscriber($sample);
+                    return;
+                }
+            }
+        } catch (\Throwable $failure) {
+            if ($failure::class === RuntimeException::class && str_starts_with($failure->getFile(), __DIR__ . '/')) {
+                throw $failure;
+            }
+            throw new RuntimeException('Vorlage, persönliche Links und Empfängerauswahl konnten nicht geprüft werden.');
+        }
+        throw new RuntimeException('Für die ausgewählten Listen fehlt ein bestätigter Empfänger.');
+    }
+
+    protected function metadata(NewsletterEntity $mail, bool $requireDraft): array
+    {
         if ($mail->getType() !== 'standard' || ($requireDraft && $mail->getStatus() !== 'draft') || $mail->getDeletedAt()) {
             throw new RuntimeException('Bitte einen unveröffentlichten Standard-Newsletter als Vorlage wählen.');
         }
@@ -109,28 +160,6 @@ final class MailPoetAdapter implements Adapter
         return ['fingerprint' => self::fingerprint($mail), 'subject' => $mail->getSubject(),
             'sender' => $mail->getSenderName() . ' <' . $mail->getSenderAddress() . '>',
             'reply_to' => $mail->getReplyToAddress(), 'lists' => $lists];
-    }
-
-    public function duplicate(int $templateId): int
-    {
-        $master = $this->mail($templateId);
-        $save = $this->service(NewsletterSaveController::class);
-        $copy = $save->duplicate($master);
-        $copy = $save->save(['id' => $copy->getId(), 'subject' => $master->getSubject()]);
-        return (int)$copy->getId();
-    }
-
-    public function enqueue(int $copyId): string
-    {
-        $response = $this->service(SendingQueue::class)->add(['newsletter_id' => $copyId]);
-        if (!$response instanceof SuccessResponse) {
-            throw new RuntimeException('MailPoet hat die Übergabe nicht bestätigt. Den Lauf in MailPoet prüfen; er wird nicht automatisch wiederholt.');
-        }
-        $queue = $this->mail($copyId)->getLatestQueue();
-        if (!$queue || !$queue->getTask()) {
-            throw new RuntimeException('Der MailPoet-Versandbeleg fehlt. Den Lauf manuell prüfen.');
-        }
-        return (string)$queue->getTask()->getId();
     }
 
     public function pause(int $copyId): void

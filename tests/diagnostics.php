@@ -58,21 +58,8 @@ try {
     $html = ob_get_clean();
     $check('Administrators see a persistent actionable explanation', str_contains($html, 'Synthetic unsupported') && str_contains($html, 'page=starclock'));
     $check('Diagnostics escape untrusted plan and error text', !str_contains($html, '<b>version</b>') && str_contains($html, '&lt;b&gt;version&lt;/b&gt;'));
-    $check('Unknown MailPoet versions are still rejected', MailPoetAdapter::compatibilityProblem('999.0.0') !== null);
-    $check('The installed matrix version is approved', MailPoetAdapter::compatibilityProblem(MAILPOET_VERSION) === null);
-    $check('The exact MailPoet 5.45.2 release is approved', MailPoetAdapter::compatibilityProblem('5.45.2') === null);
-    $check('The exact MailPoet 5.46.0 release is approved', MailPoetAdapter::compatibilityProblem('5.46.0') === null);
-    $check('The exact MailPoet 5.47.0 release is approved', MailPoetAdapter::compatibilityProblem('5.47.0') === null);
-    $check('The exact MailPoet 5.48.0 release is approved', MailPoetAdapter::compatibilityProblem('5.48.0') === null);
-    $matrix = json_decode(file_get_contents(__DIR__ . '/matrix.json'), true, 512, JSON_THROW_ON_ERROR);
-    $covered = array_unique(array_column($matrix, 'mailpoet'));
-    $approved = MailPoetAdapter::TESTED_VERSIONS;
-    sort($covered);
-    sort($approved);
-    $check('Every approved MailPoet version has an integration case', $approved === $covered);
-    foreach (['', '5.45', '5.45.1-beta', '5.45.2-beta', '5.45.3', '5.46', '5.46.0-beta', '5.46.1', '5.47', '5.47.0-beta', '5.47.1', '5.48', '5.48.0-beta', '5.48.1', '6.0.0'] as $version) {
-        $check('Unverified version is not broadly approved: ' . $version, MailPoetAdapter::compatibilityProblem($version) !== null);
-    }
+    (new MailPoetAdapter())->available();
+    $check('Runtime checks use provider capabilities', !defined(MailPoetAdapter::class . '::TESTED_VERSIONS'));
     $plan['status'] = 'active';
     $plan = $store->save($plan, $plan['revision']);
     delete_option('starclock_tick_error');

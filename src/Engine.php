@@ -13,10 +13,10 @@ final class Engine
     {
     }
 
-    public function adapter(string $key): Adapter
+    public function adapter(string $key): Source
     {
         $adapter = $this->adapters[$key] ?? null;
-        if (!$adapter instanceof Adapter) {
+        if (!$adapter instanceof Source) {
             throw new RuntimeException('Die Erweiterung für diesen Zeitplan ist nicht verfügbar.');
         }
         return $adapter;
@@ -33,7 +33,11 @@ final class Engine
             return 'Die Aktivierung ist in dieser Umgebung gesperrt.';
         }
         try {
-            $this->adapter($plan['adapter'])->available();
+            $source = $this->adapter($plan['adapter']);
+            $source->available();
+            if ($source instanceof MailPoetAdapter && !$source instanceof Adapter && !empty($plan['approved'])) {
+                $this->validateApproved($plan);
+            }
         } catch (Throwable $error) {
             return $error->getMessage();
         }
@@ -113,7 +117,7 @@ final class Engine
                 }
                 $this->stopPending($plan);
                 if ($this->store->pending($id)) {
-                    throw new RuntimeException('Offene Übergaben zuerst in MailPoet prüfen und mit „Unterbrochene Läufe schließen“ abschließen.');
+                    throw new RuntimeException('Offene Übergaben prüfen und mit „Unterbrochene Läufe schließen“ abschließen.');
                 }
                 if ($action === 'delete') {
                     return $this->store->save(['id' => $id, 'status' => 'deleted', 'title' => $plan['title'],
@@ -132,6 +136,7 @@ final class Engine
                 $plan = $this->store->save($plan, $plan['revision']);
                 $this->stopPending($plan);
                 foreach ($this->store->pending($id) as $run) {
+                    $this->store->closeAttempts($run['id']);
                     $run['state'] = 'closed';
                     $this->store->writeRun($run);
                 }
@@ -145,6 +150,7 @@ final class Engine
                 $this->stopPending($plan);
                 if ($action === 'review') {
                     $plan['approved'] = $this->adapter($plan['adapter'])->inspect($plan['template_id']);
+                    $this->preflight($plan);
                     $plan['status'] = 'ready';
                     $plan['notice'] = 'Vorlage geprüft. Der Versand ist noch nicht aktiviert.';
                     $plan = $this->store->save($plan, $plan['revision']);
@@ -156,6 +162,10 @@ final class Engine
                     throw new RuntimeException('Aktivierung gesperrt. Umgebung und geprüften Zeitplan kontrollieren.');
                 }
                 $this->validateApproved($plan);
+                if ($this->store->pending($id)) {
+                    throw new RuntimeException('Vor der Aktivierung offene Läufe prüfen und schließen.');
+                }
+                $this->preflight($plan);
                 foreach ($this->store->plans() as $other) {
                     if ($other['id'] !== $id && $other['status'] === 'active' && $other['adapter'] === $plan['adapter'] && $other['template_id'] === $plan['template_id']) {
                         throw new RuntimeException('Diese Vorlage wird bereits durch einen aktiven Zeitplan verwendet.');
@@ -180,9 +190,20 @@ final class Engine
         });
     }
 
+    private function preflight(array $plan): void
+    {
+        $source = $this->adapter($plan['adapter']);
+        if ($source instanceof MailPoetAdapter && !$source instanceof Adapter) {
+            $source->preflight($plan['template_id'], $plan['approved']);
+        }
+    }
+
     private function validateApproved(array $plan): void
     {
         $current = $this->adapter($plan['adapter'])->inspect($plan['template_id']);
+        if (($current['delivery'] ?? null) !== ($plan['approved']['delivery'] ?? null)) {
+            throw new RuntimeException('Der Versandweg hat sich geändert. Bitte Vorlage und SMTP neu prüfen und freigeben.');
+        }
         if (empty($plan['approved']['fingerprint']) || !hash_equals($plan['approved']['fingerprint'], $current['fingerprint'])) {
             throw new RuntimeException('Vorlage, Empfänger oder Absender wurden geändert. Bitte den Plan erneut prüfen und aktivieren.');
         }
@@ -225,7 +246,11 @@ final class Engine
                     if (!$due) {
                         continue;
                     }
-                    $run = $this->store->claim($plan['id'], $due->format('Y-m-d'), [
+                    $adapter = $this->adapter($plan['adapter']);
+                    $direct = $adapter instanceof MailPoetAdapter && !$adapter instanceof Adapter;
+                    $pending = $direct ? $this->store->pending($plan['id']) : [];
+                    $run = $pending[0] ?? $this->store->claim($plan['id'], $due->format('Y-m-d'), [
+                        'template_id' => $plan['template_id'], 'content_hash' => $plan['approved']['content_hash'] ?? null,
                         'adapter' => $plan['adapter'], 'created_at' => $now->getTimestamp(), 'revision' => $plan['revision'],
                         'execution_key' => $this->executionKey($plan),
                         'fingerprint' => $plan['approved']['fingerprint'], 'expires_at' => Schedule::expires($plan, $due)->getTimestamp(),
@@ -233,7 +258,16 @@ final class Engine
                     if (!$run) {
                         continue;
                     }
-                    $outcomes[] = $this->handoff($plan, $run);
+                    if ($direct) {
+                        if (count($pending) > 1 || !in_array($run['state'], ['claimed', 'delivering'], true)
+                            || $run['occurrence'] !== $due->format('Y-m-d')
+                            || !hash_equals($run['execution_key'], $this->executionKey($plan))) {
+                            throw new RuntimeException('Ein offener Lauf muss vor dem Versand geprüft werden.');
+                        }
+                        $outcomes[] = (new DirectDelivery($this->store, $adapter))->process($plan, $run, $now);
+                    } else {
+                        $outcomes[] = $this->handoff($plan, $run);
+                    }
                 } catch (Throwable $error) {
                     $plan = $this->store->plan($plan['id']);
                     $plan['status'] = 'needs_review';
@@ -279,6 +313,9 @@ final class Engine
         if (!$run) {
             return true;
         }
+        if ($adapter === 'mailpoet' && !$this->adapter($adapter) instanceof Adapter) {
+            return false;
+        }
         $plan = $this->store->plan($run['plan_id']);
         if (!$this->canActivate || $plan['site'] !== $this->site || $plan['status'] !== 'active'
             || !in_array($run['state'], ['handing_over', 'queued'], true)
@@ -293,8 +330,12 @@ final class Engine
     private function reconcile(array $plan, DateTimeImmutable $now): void
     {
         foreach ($this->store->pending($plan['id']) as $run) {
+            if ($run['state'] === 'delivering' && ($now->getTimestamp() >= $run['expires_at']
+                || !hash_equals($run['execution_key'], $this->executionKey($plan)))) {
+                throw new RuntimeException('Der offene Versand passt nicht mehr zum Zeitfenster oder zur Freigabe.');
+            }
             if (in_array($run['state'], ['claimed', 'handing_over', 'needs_review'], true)) {
-                throw new RuntimeException('Ein vorheriger Lauf wurde unterbrochen. Vor einer neuen Übergabe den MailPoet-Status prüfen.');
+                throw new RuntimeException('Ein vorheriger Lauf wurde unterbrochen. Vor einem neuen Versand die letzte Übergabe prüfen.');
             }
             if ($run['external_id']) {
                 $state = $this->adapter($plan['adapter'])->deliveryState($run['external_id']);

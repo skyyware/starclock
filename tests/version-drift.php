@@ -4,8 +4,9 @@ declare(strict_types=1);
 require_once __DIR__ . '/isolation.php';
 starclock_require_isolation();
 require_once __DIR__ . '/../src/load.php';
+require_once __DIR__ . '/LegacyAdapter.php';
 
-use Starclock\{Adapter, Engine, MailPoetAdapter, Plugin, Store};
+use Starclock\{Adapter, Engine, LegacyAdapter, Plugin, Store};
 use MailPoet\DI\ContainerWrapper;
 use MailPoet\Newsletter\NewslettersRepository;
 use MailPoetVendor\Doctrine\ORM\EntityManager;
@@ -13,13 +14,13 @@ use MailPoetVendor\Doctrine\ORM\EntityManager;
 final class VersionDrift implements Adapter
 {
     public bool $unverified = false;
-    public function __construct(private MailPoetAdapter $inner) {}
+    public function __construct(private LegacyAdapter $inner) {}
     public function id(): string { return 'mailpoet'; }
     public function label(): string { return 'MailPoet'; }
     public function available(): void
     {
         if ($this->unverified) {
-            throw new RuntimeException(MailPoetAdapter::compatibilityProblem('999.0.0'));
+            throw new RuntimeException('Missing required interface');
         }
         $this->inner->available();
     }
@@ -39,7 +40,7 @@ $check = static function (string $name, bool $ok) use (&$checks): void {
     }
 };
 $store = new Store($GLOBALS['wpdb']);
-$native = new MailPoetAdapter();
+$native = new LegacyAdapter();
 $adapter = new VersionDrift($native);
 $engine = new Engine($store, ['mailpoet' => $adapter], WP_HOME, true);
 $source = $store->plans()[0];
@@ -70,8 +71,8 @@ try {
     $adapter->unverified = true;
     $engine->tick(new DateTimeImmutable('2026-11-03 12:00 Europe/Berlin'));
     $blocked = $store->plan($id);
-    $check('Unverified dependency drift blocks the active plan with its version', $blocked['status'] === 'needs_review'
-        && str_contains($blocked['notice'], '999.0.0'));
+    $check('Missing provider capability blocks the active plan', $blocked['status'] === 'needs_review'
+        && str_contains($blocked['notice'], 'Missing required interface'));
     Plugin::syncCron($engine);
     $check('A dependency-blocked plan keeps its diagnostic tick', wp_next_scheduled(Plugin::HOOK) !== false);
     $engine->tick(new DateTimeImmutable('2026-11-09 18:30 Europe/Berlin'));
@@ -84,7 +85,7 @@ try {
     $master->setStatus('sent');
     $master->setSubject('Synthetic manually sent reminder');
     $em->flush();
-    $sentFingerprint = MailPoetAdapter::fingerprint($master);
+    $sentFingerprint = LegacyAdapter::fingerprint($master);
     $refused = false;
     try {
         $engine->action($id, $blocked['revision'], 'review', $now);
@@ -109,7 +110,7 @@ try {
         && $next['occurrence'] === '2026-11-16' && $next['state'] === 'queued' && $next['receipt'] !== $first['receipt']);
     $repo->refresh($master);
     $check('Recovery leaves the manually sent master untouched', $master->getStatus() === 'sent'
-        && MailPoetAdapter::fingerprint($master) === $sentFingerprint);
+        && LegacyAdapter::fingerprint($master) === $sentFingerprint);
     $check('A later tick cannot revive the completed first campaign', !$engine->permits('mailpoet', $first['external_id'], $now)
         && $store->run($first['id'])['state'] === 'completed');
 } finally {

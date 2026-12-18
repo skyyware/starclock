@@ -4,8 +4,9 @@ declare(strict_types=1);
 require_once __DIR__ . '/isolation.php';
 starclock_require_isolation();
 require_once __DIR__ . '/../src/load.php';
+require_once __DIR__ . '/LegacyAdapter.php';
 
-use Starclock\{Store, Engine, MailPoetAdapter, Admin};
+use Starclock\{Store, Engine, LegacyAdapter, Admin};
 use MailPoet\DI\ContainerWrapper;
 use MailPoet\Entities\{SubscriberEntity, SegmentEntity, SubscriberSegmentEntity};
 use MailPoet\Newsletter\{NewsletterSaveController, NewslettersRepository};
@@ -21,12 +22,12 @@ $check = static function (string $name, bool $ok) use (&$checks): void {
 };
 $store = new Store($GLOBALS['wpdb']);
 $store->install();
-$adapter = new MailPoetAdapter();
+$adapter = new LegacyAdapter();
 $engine = new Engine($store, ['mailpoet' => $adapter], WP_HOME, true);
-$tag = 'sc_' . bin2hex(random_bytes(4));
+$tag = 'test-starclock-' . bin2hex(random_bytes(4));
 $c = ContainerWrapper::getInstance();
 $em = $c->get(EntityManager::class);
-$c->get(SettingsController::class)->set('sender', ['name' => 'Synthetic', 'address' => 'sender@example.invalid']);
+$c->get(SettingsController::class)->set('sender', ['name' => 'Synthetic', 'address' => 'test-starclock-sender@stage.dev']);
 $c->get(SettingsController::class)->set('mta', ['method' => 'PHPMail']);
 $c->get(SettingsController::class)->set('cron_trigger', ['method' => 'WordPress']);
 $list = new SegmentEntity($tag, SegmentEntity::TYPE_DEFAULT, 'Synthetic test contacts');
@@ -35,7 +36,7 @@ $em->flush();
 $contacts = $memberships = [];
 foreach (['subscribed', 'unconfirmed', 'unsubscribed', 'bounced', 'outside', 'removed_later'] as $key) {
     $subscriber = new SubscriberEntity();
-    $subscriber->setEmail($tag . '-' . $key . '@example.invalid');
+    $subscriber->setEmail($tag . '-' . str_replace('_', '-', $key) . '@stage.dev');
     $subscriber->setStatus(in_array($key, ['outside', 'removed_later'], true) ? 'subscribed' : $key);
     $em->persist($subscriber);
     if ($key !== 'outside') {
@@ -51,7 +52,7 @@ $blank = (new MailPoet\Config\PopulatorData\Templates\NewsletterBlank1Column(WP_
 $body = json_decode($blank['body'], true, 512, JSON_THROW_ON_ERROR);
 $body['content']['blocks'] = [['type' => 'text', 'text' => '<p>Synthetic reminder only.</p><p>[link:subscription_unsubscribe]</p>', 'styles' => ['block' => ['textAlign' => 'left']]]];
 $master = $save->save(['type' => 'standard', 'subject' => 'Erinnerung an Dienstag', 'body' => json_encode($body),
-    'sender_name' => 'Synthetic', 'sender_address' => 'sender@example.invalid', 'reply_to_name' => 'Synthetic', 'reply_to_address' => 'reply@example.invalid',
+    'sender_name' => 'Synthetic', 'sender_address' => 'test-starclock-sender@stage.dev', 'reply_to_name' => 'Synthetic', 'reply_to_address' => 'test-starclock-reply@stage.dev',
     'segments' => [['id' => $list->getId()]]]);
 $recipientLocalOptions = ['scheduleMode' => 'subscriber_timezone', 'scheduledLocalDate' => '2027-01-18', 'scheduledLocalTime' => '09:30'];
 if (in_array(MAILPOET_VERSION, ['5.47.0', '5.48.0'], true)) {
@@ -104,7 +105,7 @@ if (in_array(MAILPOET_VERSION, ['5.47.0', '5.48.0'], true)) {
     }
     $check('One occurrence creates one native queue and does not enqueue the master', $copy->getQueues()->count() === 1 && $master->getQueues()->isEmpty());
 }
-$check('Master unchanged and copy matches', $master->getStatus() === 'draft' && MailPoetAdapter::fingerprint($copy) === $plan['approved']['fingerprint']);
+$check('Master unchanged and copy matches', $master->getStatus() === 'draft' && LegacyAdapter::fingerprint($copy) === $plan['approved']['fingerprint']);
 $queued = array_map('intval', $GLOBALS['wpdb']->get_col($GLOBALS['wpdb']->prepare('SELECT subscriber_id FROM %i WHERE task_id=%d', $GLOBALS['wpdb']->prefix . 'mailpoet_scheduled_task_subscribers', $run['receipt'])));
 sort($queued);
 $expected = [$contacts['subscribed']->getId(), $contacts['removed_later']->getId()];
@@ -133,7 +134,7 @@ $engine->tick($now);
 $check('Native completed first week is reconciled without another handoff', $store->run($firstRun['id'])['state'] === 'completed'
     && count($store->history($id)) === 1 && $store->plan($id)['status'] === 'active');
 $newContact = new SubscriberEntity();
-$newContact->setEmail($tag . '-next-week@example.invalid');
+$newContact->setEmail($tag . '-next-week@stage.dev');
 $newContact->setStatus('subscribed');
 $em->persist($newContact);
 $em->persist(new SubscriberSegmentEntity($list, $newContact, 'subscribed'));

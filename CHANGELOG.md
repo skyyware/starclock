@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0 - 2026-12-18
+
+- Use MailPoet for content, personalization, consent and suppression checks. Submit directly through authenticated SMTP after a new review and separate transport opt-in.
+- Check capabilities instead of matching version numbers. Keep the guard for existing MailPoet queues.
+- Persist each attempted recipient before SMTP submission. Resume between batches and stop on uncertain outcomes.
+- Verify the owning database connection and autocommit on both MySQL and MariaDB. Refuse an open transaction or an indeterminate reservation.
+- Preserve older receipts and show accepted and excluded counts in the existing schedule history.
+
 ## 0.2.7 - 2026-12-10
 
 - Support MailPoet 5.48.0 for recurring standard campaigns on WordPress 7.2.

@@ -13,10 +13,10 @@ final class Plugin
 
     public static function engine(): Engine
     {
-        $adapters = apply_filters('starclock_adapters', ['mailpoet' => new MailPoetAdapter()]);
-        $valid = [];
+        $valid = ['mailpoet' => new MailPoetAdapter()];
+        $adapters = apply_filters('starclock_adapters', $valid);
         foreach ($adapters as $key => $adapter) {
-            if ($adapter instanceof Adapter && $key === $adapter->id() && preg_match('/^[a-z][a-z0-9_-]{0,39}$/D', $key)) {
+            if ($key !== 'mailpoet' && $adapter instanceof Adapter && $key === $adapter->id() && preg_match('/^[a-z][a-z0-9_-]{0,39}$/D', $key)) {
                 $valid[$key] = $adapter;
             }
         }
@@ -75,6 +75,11 @@ final class Plugin
             $schedules['starclock_minute'] = ['interval' => 60, 'display' => 'Starclock: jede Minute'];
             return $schedules;
         });
+        add_action('init', static function (): void {
+            if ((int)get_option('starclock_schema') < 2) {
+                (new Store($GLOBALS['wpdb']))->install();
+            }
+        }, 1);
         add_action('init', [self::class, 'ensureCron']);
         add_filter('site_status_tests', static function (array $tests): array {
             $tests['direct']['starclock'] = ['label' => 'Starclock-Zeitpläne',
@@ -109,7 +114,7 @@ final class Plugin
                 update_option('starclock_tick_error', sanitize_text_field($error->getMessage()), false);
                 return [];
             }
-        }, 100, 2);
+        }, PHP_INT_MAX, 2);
         if (is_admin()) {
             (new Admin(self::engine(), $file))->hooks();
             add_action('admin_notices', [new Diagnostics(self::engine()), 'notice']);
