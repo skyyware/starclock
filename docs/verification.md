@@ -1,6 +1,10 @@
 # Verification results
 
-## Direct SMTP candidate
+## Native MailPoet queue
+
+The 0.3.1 release check requires the actual native worker to stop at the time and rate limits, reserve no unused recipients, and continue from 65 to 67 in the synthetic capture. Its other cases cover consent changes, competing campaigns, concurrent ticks and ambiguous attempts. The technical single-recipient test compares its accepted Message-ID with the SMTP transcript. All reports must bind the same ZIP, suite and dependency combination. These are isolated product checks, not proof of a customer's configuration or inbox delivery.
+
+## Historical direct SMTP path
 
 The direct suite compares consent and membership, personalized multipart messages, unsubscribe URLs, recipient boundaries, competing schedules and recovery after ambiguous acceptance. The race test starts eight processes. The synthetic SMTP capture never opens a network connection. Historical results below apply only to the named releases. The current release requires fresh reports for the exact ZIP and test suite.
 

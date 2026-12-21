@@ -26,7 +26,7 @@ final class Admin
         add_action('admin_post_starclock', [$this, 'submit']);
         add_action('admin_enqueue_scripts', function (string $hook): void {
             if ($hook === 'toplevel_page_starclock') {
-                wp_enqueue_style('starclock-admin', plugins_url('assets/admin.css', $this->file), [], '0.3.0');
+                wp_enqueue_style('starclock-admin', plugins_url('assets/admin.css', $this->file), [], '0.3.1');
             }
         });
     }
@@ -205,7 +205,7 @@ final class Admin
         }
         echo '</div>';
         if ($plan['status'] === 'ready') {
-            echo '<p class="sc-help">Aktivieren erlaubt Starclock den wiederkehrenden SMTP-Versand an die gewählten Listen. Neue bestätigte Kontakte sind beim nächsten Lauf dabei. Abmeldungen verwaltet MailPoet.</p>';
+            echo '<p class="sc-help">Aktivieren erlaubt MailPoet den wiederkehrenden Versand einer neuen Kopie an bestätigte, aktive Kontakte der geprüften Liste. Abmeldungen gelten auch für bereits eingereihte Empfänger.</p>';
         }
         echo '</section>';
     }

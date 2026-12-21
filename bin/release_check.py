@@ -4,7 +4,25 @@ import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-REQUIRED_CHECKS = {'unit', 'db-reservation', 'direct', 'direct-race', 'integration', 'handoff-failure', 'admin-security', 'concurrent-ticks',
+NATIVE_CHECKS = {
+    'native-queue': {'Production default uses the native queue', 'Only confirmed active fixed-list members enter native queue',
+                     'Native 20-second stop reserves only attempted recipients', 'At the native rate stop only 65 attempts exist',
+                     'Still throttled worker creates no next reservation', 'Worker resumes with 66 and 67 exactly once',
+                     'Unowned native task keeps its regular batch size', 'Earlier transport approval is not reused',
+                     'Ambiguous individual reservation is never resubmitted', 'Opt-out and lost confirmation suppress pending recipients',
+                     'Unsent master preserved and completed copy closed', 'Next Monday 18:30 gets a new copy and receipt',
+                     'Late competing send stops the owned task before reserving'},
+    'native-race': {'Eight ticks produce one authorized native task', 'Concurrent task closed without sending'},
+    'native-preview-single': {'One RCPT and one To on the native SMTP wire', 'Message-ID matches the accepted DATA transaction',
+                              'Fixed subject and plain technical body only', 'Consumed approval cannot send twice',
+                              'No plan template list or queue change',
+                              *('Extra destination denied before SMTP: ' + method for method in ('addAddress','addCC','addBCC'))},
+    'native-preview-mixed': {'Invalid grant stopped before transport'},
+    'native-preview-expired': {'Invalid grant stopped before transport'},
+    'native-preview-refused': {'Unaccepted DATA is not an acceptance receipt', 'Uncertain attempt blocks a second submission',
+                               'Uncertain receipt remains reserved'},
+}
+REQUIRED_CHECKS = {*NATIVE_CHECKS, 'unit', 'db-reservation', 'direct', 'direct-race', 'integration', 'handoff-failure', 'admin-security', 'concurrent-ticks',
                    'concurrent-reservations', 'tick-evidence', 'inactive-mailpoet', 'archive-race', 'lifecycle', 'admin-lifecycle', 'diagnostics', 'version-drift'}
 RESERVATION_CHECKS = {
     'No named lock denies reservation', 'Lock on another connection denies reservation',
@@ -38,6 +56,12 @@ def check(package_hash, reports, matrix, expected_suite):
             raise ValueError('Required checks are missing.')
         if not RESERVATION_CHECKS.issubset(report['checks']['db-reservation'].get('checks', {})):
             raise ValueError('Database reservation evidence is incomplete.')
+        for name, assertions in NATIVE_CHECKS.items():
+            if not assertions.issubset(report['checks'][name].get('checks', {})):
+                raise ValueError(f'{name} evidence is incomplete.')
+        queue = report['checks']['native-queue']
+        if (queue.get('capture_count'), queue.get('worker_rate'), queue.get('external_deliveries')) != (67, 65, 0):
+            raise ValueError('The native worker capture or rate limit does not match the test.')
         for name, result in {**report['checks'], 'closeout': report.get('closeout')}.items():
             if name == 'concurrent-reservations':
                 if result != {'winner': 1, 'duplicates': 7}:

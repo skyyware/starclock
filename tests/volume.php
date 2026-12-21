@@ -29,6 +29,7 @@ if ($plan['status'] === 'paused' && $step === -1) {
         $s->setFirstName('Volume' . $i);
         $s->setLinkToken(bin2hex(random_bytes(16)));
         $s->setStatus('subscribed');
+        $s->setConfirmedAt(new DateTimeImmutable('2020-01-01 UTC'));
         $em->persist($s);
         $em->persist(new SubscriberSegmentEntity($list, $s, 'subscribed'));
         $keys[] = hash('sha256', $s->getEmail());

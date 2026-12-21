@@ -165,7 +165,7 @@ final class Store
         return $this->queryRows($this->db->prepare("SELECT * FROM {$this->runs} WHERE plan_id=%d AND state IN ('claimed','handing_over','queued','needs_review','delivering')", $planId));
     }
 
-    private function lockedConnection(): string
+    public function lockedConnection(): string
     {
         $query = $this->db->prepare(
             'SELECT IF(@@SESSION.autocommit=1 AND IS_USED_LOCK(%s)=CONNECTION_ID(), CONNECTION_ID(), NULL)',
@@ -180,16 +180,48 @@ final class Store
         return (string)$connection;
     }
 
-    public function assertExclusive(array $plan, array $run): void
+    private function idleConnection(): string
     {
         $connection = $this->lockedConnection();
         $probe = 'SET TRANSACTION READ ONLY';
         if ($this->db->query($probe) !== 0 || $this->db->last_query !== $probe || $this->db->last_error !== '') {
             throw new RuntimeException('Der Transaktionszustand ist nicht eindeutig. Bitte den Lauf prüfen.');
         }
+        return $connection;
+    }
+
+    public function assertExclusive(array $plan, array $run): void
+    {
+        $connection = $this->idleConnection();
         if ($this->plan($plan['id']) !== $plan || $this->run($run['id']) !== $run
             || $this->lockedConnection() !== $connection) {
             throw new RuntimeException('Die Reservierung ist nicht mehr eindeutig. Bitte den Lauf prüfen.');
+        }
+    }
+
+    public function previewReceipt(string $key): ?string
+    {
+        $query = $this->db->prepare("SELECT option_value FROM {$this->db->options} WHERE option_name=%s", $key);
+        $rows = $this->db->query($query);
+        if (!in_array($rows, [0, 1], true) || $this->db->last_query !== $query || $this->db->last_error !== '') {
+            throw new RuntimeException('Der Einzeltest-Beleg ist nicht lesbar.');
+        }
+        return $rows === 1 ? (string)$this->db->get_var() : null;
+    }
+
+    public function previewWrite(string $key, ?string $before, string $next): void
+    {
+        $owner = $this->idleConnection();
+        if ($this->previewReceipt($key) !== $before || $this->lockedConnection() !== $owner) {
+            throw new RuntimeException('Diese Testfreigabe wurde bereits verwendet oder ist nicht eindeutig.');
+        }
+        $condition = $this->db->prepare('@@SESSION.autocommit=1 AND IS_USED_LOCK(%s)=CONNECTION_ID() AND CONNECTION_ID()=%s',
+            $this->lockName('plans'), $owner);
+        $sql = $before === null
+            ? $this->db->prepare("INSERT IGNORE INTO {$this->db->options} (option_name,option_value,autoload) SELECT %s,%s,'no' FROM DUAL WHERE ", $key, $next)
+            : $this->db->prepare("UPDATE {$this->db->options} SET option_value=%s WHERE option_name=%s AND BINARY option_value=%s AND ", $next, $key, $before);
+        if ($this->db->query($sql . $condition) !== 1 || $this->previewReceipt($key) !== $next || $this->lockedConnection() !== $owner) {
+            throw new RuntimeException('Der Einzeltest-Beleg konnte nicht sicher gespeichert werden.');
         }
     }
 
@@ -197,11 +229,11 @@ final class Store
     {
         $others = $this->queryRows($this->db->prepare(
             "SELECT * FROM {$this->runs} WHERE adapter='mailpoet' AND id<>%d
-            AND (occurrence=%s OR state IN ('queued','handing_over','claimed','needs_review'))",
+            AND (occurrence=%s OR state IN ('queued','handing_over','claimed','needs_review','delivering'))",
             $run['id'], $run['occurrence']
         ));
         foreach ($others as $other) {
-            if (in_array($other['state'], ['queued','handing_over','claimed','needs_review'], true)
+            if (in_array($other['state'], ['queued','handing_over','claimed','needs_review','delivering'], true)
                 || ($other['state'] !== 'skipped' && (($other['template_id'] ?? 0) === $plan['template_id']
                     || ($other['content_hash'] ?? $other['fingerprint'] ?? '') === $run['content_hash']))) {
                 throw new RuntimeException('Ein anderer Lauf ist offen oder belegt bereits diesen Termin.');

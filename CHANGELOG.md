@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.1 - 2026-12-21
+
+- Hand recurring standard campaigns to the native MailPoet queue. Preserve the master, existing schedule and manual activation boundary.
+- Require active fixed-list membership and a valid confirmation date; recheck both before each owned worker item. Resume cleanly across time and rate limits without repeating uncertain attempts.
+- Add a separately authorized, one-address technical SMTP test through MailPoet. The command needs no template or list, checks the envelope, and records the accepted Message-ID.
+
 ## 0.3.0 - 2026-12-18
 
 - Use MailPoet for content, personalization, consent and suppression checks. Submit directly through authenticated SMTP after a new review and separate transport opt-in.

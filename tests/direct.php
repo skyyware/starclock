@@ -39,6 +39,9 @@ foreach (['ada', 'bob', 'late', 'blocked', 'unsubscribed', 'bounced', 'unconfirm
     $s->setLinkToken(bin2hex(random_bytes(16)));
     $s->setFirstName(ucfirst($key));
     $s->setStatus(in_array($key, ['unsubscribed','bounced','unconfirmed'], true) ? $key : 'subscribed');
+    if ($key !== 'unconfirmed') {
+        $s->setConfirmedAt(new DateTimeImmutable('2020-01-01 UTC'));
+    }
     if ($key === 'deleted') {
         $s->setDeletedAt(new DateTime());
     }
@@ -280,6 +283,7 @@ try {
         $s->setFirstName('Group' . $i);
         $s->setLinkToken(bin2hex(random_bytes(16)));
         $s->setStatus('subscribed');
+        $s->setConfirmedAt(new DateTimeImmutable('2020-01-01 UTC'));
         $em->persist($s);
         $em->persist(new SubscriberSegmentEntity($list, $s, 'subscribed'));
     }

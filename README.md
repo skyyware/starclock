@@ -1,8 +1,8 @@
 # Starclock
 
-Starclock schedules recurring newsletters and submits them directly to the configured SMTP server. MailPoet supplies the draft, eligible contacts, personalization and unsubscribe links.
+Starclock schedules recurring newsletters. For each due week it gives MailPoet a fresh copy of the approved draft. MailPoet owns rendering, its native sending queue, the configured transport and reporting.
 
-Version 0.3.0. New schedules are disabled. Installation does not enable sending or create a server cron job.
+Version 0.3.1. New schedules are paused. Installation does not approve a mailing, change a weekly time or create a server cron job.
 
 Open source under the [MIT license](LICENSE). No license fees, license keys, or license activation. Retain the copyright and license notice when redistributing the plugin. WordPress and MailPoet retain their own licenses and are not bundled.
 
@@ -10,19 +10,19 @@ Open source under the [MIT license](LICENSE). No license fees, license keys, or 
 
 Pause existing plans and reconcile every outstanding MailPoet copy, manual send and uncertain receipt before switching. Keep the old plugin guard in place while checking that no worker is still processing a batch. Back up the code and database first. Retain the run history and the new attempts table through rollback. Never restore an active schedule by reverting code or by restoring an old database.
 
-Direct SMTP requires a production site with HTTPS, authenticated SMTP with TLS or SMTPS in MailPoet, a verified sender, a working reply address and a separate operator decision to set `STARCLOCK_SMTP_ENABLED` to boolean true. The nonproduction override cannot open SMTP. A previous approval cannot enable the new transport. Check the shared provider allowance, sender authentication and bounce handling separately.
+An approval for direct SMTP or an earlier queue policy cannot authorize this transport. Reconcile all pending sends and obtain a fresh review and activation for the correct site. Do not enable `STARCLOCK_SMTP_ENABLED` for this version. The native weekly adapter requires a production environment, a verified sender and an eligible draft. Check provider limits and bounce handling independently.
 
 ## Set up a schedule
 
 The current Starclock admin uses German labels. The steps below retain those labels so you can find each control.
 
-1. Install and activate `starclock-0.3.0.zip` through WordPress **Plugins → Add New Plugin → Upload Plugin**.
-2. Create a standard newsletter draft in MailPoet. Set its subject, lists, sender, reply-to address, and unsubscribe link. Keep this draft as the template.
+1. Install and activate the verified Starclock ZIP through WordPress **Plugins → Add New Plugin → Upload Plugin**.
+2. Select an unsent standard MailPoet draft with exactly one fixed list. Set its subject, sender, reply-to address, and unsubscribe link. Do not substitute a completed campaign.
 3. Under **Starclock → Neuer Zeitplan** (new schedule), select the template and weekly time. Check the time zone, start date, and sending window. Select **Pausiert speichern** (save paused).
-4. Select **Vorlage und Zeitplan prüfen** (check template and schedule). Check the displayed lists and sender. Starclock checks the eligible addresses and renders a personalized sample internally. No message leaves the site during review. Review the content in MailPoet.
+4. Select **Vorlage und Zeitplan prüfen** (check template and schedule). Verify the list, sender and content. MailPoet validates the draft; Starclock checks confirmation, active membership and suppressions. Review does not send anything.
 5. Verify that your hosting provider runs WordPress-Cron regularly, independently of page visits. Then select **Automatik aktivieren** (enable automatic sending).
 
-Automatic sending starts at the next scheduled occurrence. Starclock reads the selected standard draft without creating a campaign. It snapshots confirmed members of the selected static lists and checks consent again before each submission. New members join at the next occurrence. The original draft stays in MailPoet.
+An enabled schedule starts at its next occurrence. Each week gets a new campaign and queue receipt; the original draft stays unchanged. Contacts require active membership and a recorded confirmation date. Starclock checks membership, consent, address identity and suppression again for each owned worker item. New contacts can enter the next week's snapshot, never an existing queue.
 
 **Pausieren** (pause) stops future runs and pauses pending MailPoet campaigns owned by Starclock. A send already in progress may still reach recipients. Sent emails cannot be recalled. **Nächsten Lauf auslassen** (skip next run) skips exactly one occurrence.
 
@@ -48,8 +48,16 @@ Deleted plans disappear from the admin and cannot be opened through old links or
 - A changed website host or a non-production environment blocks execution. Before cloning a site, also isolate MailPoet and the mail transport.
 - Changes require site-management and MailPoet email-management permissions, a valid WordPress nonce, and the current edit revision.
 - Starclock stores schedules, draft metadata, remaining subscriber IDs and keyed address digests in the site database. Its attempt records use pseudonymous keys. The plugin stores no copy of the SMTP password or delivered bodies. It sends no telemetry.
-- Each tick processes up to 30 recipients, with a rolling site limit of 30 submissions per minute and a 20-second processing budget between recipients. Other applications may share the SMTP account. Size the window accordingly.
-- An accepted submission means the SMTP server acknowledged DATA. MailPoet campaign reports and tracking do not cover direct submissions. Verify delivery, bounces and complaints independently. Never resend on the strength of an empty MailPoet report.
+- MailPoet controls the rate and execution budget. Only Starclock's own queues use one recipient per worker item. A regular worker stop does not reserve the remaining batch. An ambiguous attempt blocks that run until manual reconciliation.
+- A queue receipt identifies a MailPoet task, not a delivered email. Use the actual sending service to check delivery, bounces and complaints. Never resend solely because a report is empty.
+
+## One technical SMTP test
+
+The optional WP-CLI command uses MailPoet's configured authenticated SMTP transport. It never uses a newsletter, saved draft, list, plan or a fallback mailer. Its fixed subject is “Starclock SMTP-Test – kein Kundenversand”. Its plain-text body is “Interner Zustelltest für Starclock. Keine Aktion nötig.” No recipient is built into the plugin.
+
+With an authorized WordPress administrator, `wp starclock preview --user=<operator>` inspects the route and prints the fixed text and fingerprint without submitting anything. A separately approved test requires the private, short-lived constant `STARCLOCK_MAILPOET_TEST`: an array with `site` (exact home URL without a trailing slash), `fingerprint` (from inspection), `recipient` (one approved address), `approval` (unique 12–80 character alphanumeric token, hyphens and underscores allowed), and `expires_at` (Unix time, at most one hour ahead). Do not put this grant in the plugin, a public file, or source control. No global SMTP or nonproduction flag is needed.
+
+Only `wp starclock preview --user=<operator> --confirm=<approval>` submits the test. It checks the final To, Cc, Bcc, envelope, content and Message-ID. An `accepted` receipt means the configured SMTP server accepted DATA; it does not prove inbox delivery. Remove the temporary grant after use. The site-bound reservation remains. If the result is uncertain, check the retained receipt and server logs; never retry the grant or replace it to bypass the stop.
 
 ## Maintenance
 

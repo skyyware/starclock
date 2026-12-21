@@ -9,7 +9,7 @@ use Throwable;
 
 final class Engine
 {
-    public function __construct(public readonly Store $store, private array $adapters, private string $site, private bool $canActivate = true)
+    public function __construct(public readonly Store $store, private array $adapters, private string $site, private bool $canActivate = true, private bool $nativeAllowed = true)
     {
     }
 
@@ -29,19 +29,25 @@ final class Engine
 
     public function activationProblem(array $plan): ?string
     {
-        if (!$this->canActivate || $plan['site'] !== $this->site) {
+        if (!$this->allows($plan)) {
             return 'Die Aktivierung ist in dieser Umgebung gesperrt.';
         }
         try {
             $source = $this->adapter($plan['adapter']);
             $source->available();
-            if ($source instanceof MailPoetAdapter && !$source instanceof Adapter && !empty($plan['approved'])) {
+            if ($source instanceof MailPoetAdapter && !empty($plan['approved']) && (!$source instanceof Adapter || $source instanceof QueueAdapter)) {
                 $this->validateApproved($plan);
             }
         } catch (Throwable $error) {
             return $error->getMessage();
         }
         return null;
+    }
+
+    private function allows(array $plan): bool
+    {
+        return $this->canActivate && $plan['site'] === $this->site
+            && ($this->nativeAllowed || !(($this->adapters[$plan['adapter']] ?? null) instanceof QueueAdapter));
     }
 
     public function save(array $input, int $id, int $revision): array
@@ -158,7 +164,7 @@ final class Engine
                 return $plan;
             }
             if ($action === 'enable') {
-                if (!$this->canActivate || $plan['site'] !== $this->site || $plan['status'] !== 'ready') {
+                if (!$this->allows($plan) || $plan['status'] !== 'ready') {
                     throw new RuntimeException('Aktivierung gesperrt. Umgebung und geprüften Zeitplan kontrollieren.');
                 }
                 $this->validateApproved($plan);
@@ -193,7 +199,9 @@ final class Engine
     private function preflight(array $plan): void
     {
         $source = $this->adapter($plan['adapter']);
-        if ($source instanceof MailPoetAdapter && !$source instanceof Adapter) {
+        if ($source instanceof QueueAdapter) {
+            $source->confirmed($plan['template_id']);
+        } elseif ($source instanceof MailPoetAdapter && !$source instanceof Adapter) {
             $source->preflight($plan['template_id'], $plan['approved']);
         }
     }
@@ -202,7 +210,7 @@ final class Engine
     {
         $current = $this->adapter($plan['adapter'])->inspect($plan['template_id']);
         if (($current['delivery'] ?? null) !== ($plan['approved']['delivery'] ?? null)) {
-            throw new RuntimeException('Der Versandweg hat sich geändert. Bitte Vorlage und SMTP neu prüfen und freigeben.');
+            throw new RuntimeException('Der Versandweg hat sich geändert. Bitte Vorlage und Versandweg neu prüfen und freigeben.');
         }
         if (empty($plan['approved']['fingerprint']) || !hash_equals($plan['approved']['fingerprint'], $current['fingerprint'])) {
             throw new RuntimeException('Vorlage, Empfänger oder Absender wurden geändert. Bitte den Plan erneut prüfen und aktivieren.');
@@ -237,7 +245,7 @@ final class Engine
                     continue;
                 }
                 try {
-                    if ($plan['site'] !== $this->site || !$this->canActivate) {
+                    if (!$this->allows($plan)) {
                         throw new RuntimeException('Die Website oder Umgebung wurde geändert. Den Zeitplan am Ziel erneut prüfen.');
                     }
                     $this->validateApproved($plan);
@@ -289,6 +297,13 @@ final class Engine
     {
         try {
             $adapter = $this->adapter($plan['adapter']);
+            if ($adapter instanceof QueueAdapter) {
+                $this->store->assertExclusive($plan, $run);
+                $this->store->guardHandoffs($plan, $run);
+                $adapter->audienceFor($plan['template_id'])->guardOtherSends($run['occurrence']);
+                $run['members'] = $adapter->confirmed($plan['template_id']);
+                $run['policy'] = QueueAdapter::POLICY;
+            }
             $run['external_id'] = $adapter->duplicate($plan['template_id']);
             $run['state'] = 'handing_over';
             $run = $this->store->writeRun($run);
@@ -297,6 +312,9 @@ final class Engine
                 throw new RuntimeException('Die Wochenkopie stimmt nicht mit der geprüften Vorlage überein.');
             }
             $run['receipt'] = $adapter->enqueue($run['external_id']);
+            if ($adapter instanceof QueueAdapter) {
+                return $this->store->run($run['id']);
+            }
             $run['state'] = 'queued';
             return $this->store->writeRun($run);
         } catch (Throwable $error) {
@@ -317,14 +335,79 @@ final class Engine
             return false;
         }
         $plan = $this->store->plan($run['plan_id']);
-        if (!$this->canActivate || $plan['site'] !== $this->site || $plan['status'] !== 'active'
+        if (!$this->allows($plan) || $plan['status'] !== 'active'
             || !in_array($run['state'], ['handing_over', 'queued'], true)
             || $now->getTimestamp() >= ($run['expires_at'] ?? 0)
             || !hash_equals($run['execution_key'], $this->executionKey($plan))) {
             return false;
         }
         $this->validateApproved($plan);
-        return hash_equals($run['fingerprint'], $this->adapter($adapter)->inspect($externalId, false)['fingerprint']);
+        $source = $this->adapter($adapter);
+        if ($source instanceof QueueAdapter && (($run['policy'] ?? '') !== QueueAdapter::POLICY
+            || $run['state'] !== 'queued' || Schedule::due($plan, $now)?->format('Y-m-d') !== $run['occurrence']
+            || !$source->taskMatches($externalId, (string)($run['receipt'] ?? '')))) {
+            return false;
+        }
+        return hash_equals($run['fingerprint'], $source->inspect($externalId, false)['fingerprint']);
+    }
+
+    public function queueRecipients(array $subscribers, int $copyId, \MailPoet\Entities\ScheduledTaskEntity $task, DateTimeImmutable $now): array
+    {
+        if (!$this->store->forExternal('mailpoet', $copyId)) {
+            return $subscribers;
+        }
+        return $this->store->locked('plans', function () use ($subscribers, $copyId, $task, $now): array {
+            $run = $this->store->forExternal('mailpoet', $copyId);
+            if (!$run) {
+                throw new RuntimeException('Die native Versandreservierung fehlt.');
+            }
+            $plan = $this->store->plan($run['plan_id']);
+            if ($plan['status'] === 'needs_review' || $run['state'] === 'needs_review') {
+                throw new RuntimeException('Dieser Lauf ist bis zur manuellen Prüfung gesperrt.');
+            }
+            if ($plan['status'] !== 'active' || in_array($run['state'], ['paused','completed','cancelled','expired','closed'], true)) {
+                return [];
+            }
+            try {
+                $source = $this->adapter('mailpoet');
+                if (!$source instanceof QueueAdapter || !$this->permits('mailpoet', $copyId, $now)
+                    || !$source->taskMatches($copyId, $run['receipt'], $task)) {
+                    throw new RuntimeException('Diese MailPoet-Queue hat keine aktuelle Freigabe.');
+                }
+                $this->store->assertExclusive($plan, $run);
+                $audience = $source->audienceFor($copyId);
+                if (count($subscribers) > 1) {
+                    throw new RuntimeException('Die native Queue hat keinen Einzelaufruf bestätigt.');
+                }
+                $this->store->guardHandoffs($plan, $run);
+                $audience->guardOtherSends($run['occurrence'], $copyId);
+                $allowed = [];
+                foreach ($subscribers as $subscriber) {
+                    if (!$subscriber instanceof \MailPoet\Entities\SubscriberEntity) {
+                        throw new RuntimeException('MailPoet übergibt keinen eindeutigen Kontakt.');
+                    }
+                    $id = (int)$subscriber->getId();
+                    $identity = $run['members'][$id] ?? null;
+                    if (!$identity || !$audience->eligible($id, $identity)) {
+                        continue;
+                    }
+                    if (isset($allowed[$id]) || !hash_equals($identity, Audience::identity($subscriber->getEmail()))) {
+                        throw new RuntimeException('Die Empfängerkennung hat sich vor dem Versand geändert.');
+                    }
+                    $receipt = hash('sha256', implode('|', [$plan['template_id'], $run['occurrence'], $identity]));
+                    $this->store->reserve($plan, $run, $receipt, $now->getTimestamp());
+                    $allowed[$id] = $subscriber;
+                }
+                return array_values($allowed);
+            } catch (Throwable $error) {
+                $this->store->assertExclusive($plan, $run);
+                $run['state'] = $plan['status'] = 'needs_review';
+                $run['message'] = $plan['notice'] = 'Die native Übergabe ist nicht eindeutig. Keine automatische Wiederholung.';
+                $this->store->writeRun($run);
+                $this->store->save($plan, $plan['revision']);
+                throw new RuntimeException($plan['notice'], 0, $error);
+            }
+        });
     }
 
     private function reconcile(array $plan, DateTimeImmutable $now): void
@@ -340,10 +423,14 @@ final class Engine
             if ($run['external_id']) {
                 $state = $this->adapter($plan['adapter'])->deliveryState($run['external_id']);
                 if (in_array($state, ['completed', 'paused', 'cancelled'], true)) {
+                    if (($run['policy'] ?? '') === QueueAdapter::POLICY) {
+                        $this->store->closeAttempts($run['id']);
+                    }
                     $run['state'] = $state;
                     $this->store->writeRun($run);
                 } elseif ($now->getTimestamp() >= $run['expires_at']) {
                     $this->adapter($plan['adapter'])->pause($run['external_id']);
+                    $this->store->closeAttempts($run['id']);
                     $run['state'] = 'expired';
                     $this->store->writeRun($run);
                 }
@@ -356,6 +443,9 @@ final class Engine
         foreach ($this->store->pending($plan['id']) as $run) {
             if ($run['external_id']) {
                 $this->adapter($plan['adapter'])->pause($run['external_id']);
+                if (($run['policy'] ?? '') === QueueAdapter::POLICY && $run['state'] === 'queued') {
+                    $this->store->closeAttempts($run['id']);
+                }
             }
             if (!in_array($run['state'], ['claimed', 'handing_over', 'needs_review'], true)) {
                 $run['state'] = 'paused';

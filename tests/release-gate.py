@@ -4,7 +4,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'bin'))
-from release_check import check, REQUIRED_CHECKS, RESERVATION_CHECKS
+from release_check import check, NATIVE_CHECKS, REQUIRED_CHECKS, RESERVATION_CHECKS
 
 
 class ReleaseGateTest(unittest.TestCase):
@@ -12,6 +12,9 @@ class ReleaseGateTest(unittest.TestCase):
         self.matrix = {'one': {'wordpress': '7.1.4', 'php': '8.3.36', 'mailpoet': '5.44.0'}}
         checks = {name: {'checks': {'verified': True}} for name in REQUIRED_CHECKS}
         checks['db-reservation'] = {'checks': dict.fromkeys(RESERVATION_CHECKS, True)}
+        for label, assertions in NATIVE_CHECKS.items():
+            checks[label] = {'checks': dict.fromkeys(assertions, True)}
+        checks['native-queue'].update(capture_count=67, worker_rate=65, external_deliveries=0)
         checks['concurrent-reservations'] = {'winner': 1, 'duplicates': 7}
         self.report = {'case': 'one', 'passed': True, 'package_sha256': 'package', 'suite_sha256': 'suite',
                        'environment': self.matrix['one'], 'checks': checks, 'closeout': {'checks': {'paused': True}}}
@@ -43,6 +46,19 @@ class ReleaseGateTest(unittest.TestCase):
 
     def test_partial_database_proof(self):
         del self.report['checks']['db-reservation']['checks']['READ ONLY transaction denies reservation']
+        with self.assertRaises(ValueError):
+            check('package', [self.report], self.matrix, 'suite')
+
+    def test_partial_native_proof(self):
+        for label, assertions in NATIVE_CHECKS.items():
+            for name in assertions:
+                report = deepcopy(self.report)
+                del report['checks'][label]['checks'][name]
+                with self.subTest(label=label, name=name), self.assertRaises(ValueError):
+                    check('package', [report], self.matrix, 'suite')
+
+    def test_incomplete_worker_restart(self):
+        self.report['checks']['native-queue']['capture_count'] = 65
         with self.assertRaises(ValueError):
             check('package', [self.report], self.matrix, 'suite')
 

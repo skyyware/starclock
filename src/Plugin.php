@@ -13,7 +13,7 @@ final class Plugin
 
     public static function engine(): Engine
     {
-        $valid = ['mailpoet' => new MailPoetAdapter()];
+        $valid = ['mailpoet' => new QueueAdapter()];
         $adapters = apply_filters('starclock_adapters', $valid);
         foreach ($adapters as $key => $adapter) {
             if ($key !== 'mailpoet' && $adapter instanceof Adapter && $key === $adapter->id() && preg_match('/^[a-z][a-z0-9_-]{0,39}$/D', $key)) {
@@ -21,7 +21,8 @@ final class Plugin
             }
         }
         return new Engine(new Store($GLOBALS['wpdb']), $valid, untrailingslashit(home_url()),
-            wp_get_environment_type() === 'production' || (defined('STARCLOCK_ALLOW_NONPRODUCTION') && STARCLOCK_ALLOW_NONPRODUCTION));
+            wp_get_environment_type() === 'production' || (defined('STARCLOCK_ALLOW_NONPRODUCTION') && STARCLOCK_ALLOW_NONPRODUCTION),
+            wp_get_environment_type() === 'production');
     }
 
     public static function now(): DateTimeImmutable
@@ -71,6 +72,20 @@ final class Plugin
 
     public static function boot(string $file): void
     {
+        if (defined('WP_CLI') && WP_CLI) {
+            \WP_CLI::add_command('starclock preview', static function (array $args, array $opts): void {
+                try {
+                    if ($args || array_diff(array_keys($opts), ['confirm'])) {
+                        throw new \RuntimeException('Der technische Einzeltest übernimmt weder Vorlage noch Empfänger aus der Befehlszeile.');
+                    }
+                    require_once __DIR__ . '/SinglePreview.php';
+                    $result = array_key_exists('confirm', $opts) ? SinglePreview::send((string)$opts['confirm']) : SinglePreview::inspect();
+                    \WP_CLI::line(wp_json_encode($result, JSON_THROW_ON_ERROR));
+                } catch (Throwable $error) {
+                    \WP_CLI::error($error instanceof \RuntimeException && str_starts_with($error->getFile(), __DIR__ . '/') ? $error->getMessage() : 'Einzeltest nicht bestätigt. Keine automatische Wiederholung.');
+                }
+            });
+        }
         add_filter('cron_schedules', static function (array $schedules): array {
             $schedules['starclock_minute'] = ['interval' => 60, 'display' => 'Starclock: jede Minute'];
             return $schedules;
@@ -107,14 +122,12 @@ final class Plugin
                 update_option('starclock_tick_error', sanitize_text_field($error->getMessage()), false);
             }
         });
-        add_filter('mailpoet_sending_queue_subscribers_to_process', static function (array $subscribers, $newsletter): array {
-            try {
-                return self::engine()->permits('mailpoet', (int)$newsletter->getId(), self::now()) ? $subscribers : [];
-            } catch (Throwable $error) {
-                update_option('starclock_tick_error', sanitize_text_field($error->getMessage()), false);
-                return [];
-            }
-        }, PHP_INT_MAX, 2);
+        foreach (['mailpoet_cron_worker_sending_queue_batch_size', 'mailpoet_cron_worker_sending_queue_templated_batch_size'] as $hook) {
+            add_filter($hook, [QueueAdapter::class, 'workerBatchSize'], PHP_INT_MAX);
+        }
+        add_filter('mailpoet_sending_queue_subscribers_to_process', static function (array $subscribers, $newsletter, $task): array {
+            return self::engine()->queueRecipients($subscribers, (int)$newsletter->getId(), $task, self::now());
+        }, PHP_INT_MAX, 3);
         if (is_admin()) {
             (new Admin(self::engine(), $file))->hooks();
             add_action('admin_notices', [new Diagnostics(self::engine()), 'notice']);

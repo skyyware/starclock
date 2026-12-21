@@ -1,12 +1,12 @@
 # Adapter contract
 
-## MailPoet as a source
+## Native MailPoet adapter
 
-The reserved `mailpoet` registration implements `Source`. It can inspect a draft and stop or read old campaigns. The production source has no duplicate or enqueue method. The filter rejects owned legacy campaigns even if a worker resumes after the upgrade. Unknown campaigns pass through.
+The reserved `mailpoet` registration uses `QueueAdapter`. It duplicates a verified draft and restores the approved subject on the copy. Within a shared database transaction it creates MailPoet's queue, removes nonconfirmed subscribers, verifies the stored IDs and records the native task ID. A changed transport or an old approval cannot enable the new path. Unknown campaigns pass through.
 
-`Audience` compares the provider selection with current subscriber and membership records. A recipient must have a personal link token and a unique address. The standard suppression filter can remove that contact. A new contact, replacement or ambiguous lookup fails closed. The next check reads the membership immediately before reservation. The transport constructs one MIME message with one destination and checks the actual headers and envelope after personalization. A local capture never opens a network connection.
+`Audience` intersects MailPoet's selection with active subscribers on one fixed list. A recipient needs a valid confirmation timestamp, personal link token and unique address. Before each owned worker item, Starclock checks the master and copy, the task, other sends, current membership, confirmation and address identity. A changed identity or indeterminate lookup stops the run. A later opt-out is suppressed.
 
-A unique plan occurrence, an exclusive connection lock and the per-recipient reservation precede SMTP submission. Accepted, skipped and unresolved attempts remain distinguishable. A clean batch boundary allows the next worker to continue. An interruption during handoff requires manual reconciliation. No automatic retry can resolve an unknown server response.
+MailPoet's batch-size hooks have no task argument. The adapter only narrows the iterator for a recognized owned task in the native worker. It leaves other callers, campaigns and the shared throttle settings alone. The final recipient filter refuses an owned batch larger than one. The native worker can therefore stop after any individual attempt without pre-reserving untouched subscribers. Retained reservations prevent a second attempt after an uncertain submission. Reconciliation never claims inbox delivery.
 
 The guard checks that the current connection owns the plan lock with autocommit enabled. It sets only the next transaction to read-only immediately before reading the plan. Both MySQL and MariaDB reject that statement inside an open transaction. The guard checks the run and connection again. The insert also checks lock ownership; a reconnect or an unknown result cannot authorize SMTP. The guard never commits or rolls back another caller's transaction.
 

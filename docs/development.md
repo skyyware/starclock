@@ -29,7 +29,9 @@ php /path/to/wp-cli.phar --path=/path/to/synthetic-wordpress eval 'require "/pat
 
 Do not use `eval-file`. WP-CLI prepends code to the file, which breaks `strict_types`. The `eval` command loads the file through `require`, so PHP checks it normally.
 
-The direct suite uses only uniquely named synthetic contacts. The capture object accepts a single test recipient on the approved domain. It inspects the SMTP envelope and MIME headers. The OS still denies network access. The mixed-list case inserts one reserved invalid address to verify rejection before any handoff. The package excludes the test capture and legacy worker fixture.
+The default-adapter suite uses MailPoet's real worker with the Action Scheduler configuration and the asynchronous runner disabled. Its isolated SMTP capture checks 67 eligible subscribers, a 20-second work limit, a 65-per-minute stop, and a resumed worker. The fixture advances the rate window by dating its synthetic counters, not by changing the configured limit. A separate unknown submission is never retried. Foreign tasks retain their normal batch size. Eight concurrent ticks must create one owned campaign and receipt.
+
+The template-free CLI test uses a real MailPoet SMTP method and an unnamed socket pair with scripted SMTP replies. It checks the DATA response, wire Message-ID, unchanged lists and plans, unique envelope recipient, extra destination rejection, expired grants, and ambiguous attempts. No network server or mailbox participates. The historical direct suite also uses uniquely named synthetic contacts; the ZIP excludes every capture and test driver.
 
 Use `tests/direct.php` for the SMTP path. It covers confirmation, opt-outs, late suppression, personalization, subscription URLs, changed drafts, competing schedules, transport failures and restarts. Eight separate WP-CLI processes use `tests/direct-race.php`. Their combined captures must match exactly two unique recipients.
 
@@ -73,7 +75,7 @@ python3 bin/verify.py --case current \
   --wp /absolute/path/to/synthetic-wordpress \
   --php /absolute/path/to/php \
   --wp-cli /absolute/path/to/wp-cli.phar \
-  --package .runtime/dist/starclock-0.3.0.zip \
+  --package .runtime/dist/starclock-0.3.1.zip \
   --sandbox /absolute/path/to/isolation.sb
 ```
 

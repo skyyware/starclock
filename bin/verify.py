@@ -106,6 +106,22 @@ try:
         raise RuntimeError('Concurrent direct mail produced missing or duplicate captures')
     env['STARCLOCK_DIRECT_PHASE'] = 'verify'
     report['checks']['direct-race'] = script('direct-result', 'direct-race.php')
+    script('pause-before-native', 'closeout.php')
+    for mode in ('single', 'mixed', 'expired', 'refused'):
+        env['STARCLOCK_PREVIEW_CASE'] = mode
+        report['checks']['native-preview-' + mode] = script('native-preview-' + mode, 'native-preview.php')
+    report['checks']['native-queue'] = script('native-queue', 'native-queue.php')
+    env['STARCLOCK_NATIVE_PLAN'] = str(report['checks']['native-queue']['plan'])
+    env['STARCLOCK_NATIVE_PHASE'] = 'arm'
+    if script('native-arm', 'native-race.php') != {'active': True}:
+        raise RuntimeError('Native race setup was not confirmed')
+    env['STARCLOCK_NATIVE_PHASE'] = 'tick'
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        jobs = [pool.submit(script, f'native-tick-{index}', 'native-race.php') for index in range(8)]
+        for job in jobs:
+            job.result()
+    env['STARCLOCK_NATIVE_PHASE'] = 'verify'
+    report['checks']['native-race'] = script('native-race', 'native-race.php')
     report['passed'] = True
 except Exception as error:
     report['error'] = str(error)

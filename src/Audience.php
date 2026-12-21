@@ -48,17 +48,26 @@ final class Audience
         }
     }
 
-    public function guardOtherSends(string $day): void
+    public function guardOtherSends(string $day, int $ownCopy = 0): void
     {
         $lists = implode(',', $this->lists);
         $conflict = $this->rows("SELECT n.id FROM {$this->prefix}newsletters n
             JOIN {$this->prefix}newsletter_segment ns ON ns.newsletter_id=n.id
             LEFT JOIN {$this->prefix}sending_queues q ON q.newsletter_id=n.id AND q.deleted_at IS NULL
             LEFT JOIN {$this->prefix}scheduled_tasks t ON t.id=q.task_id
-            WHERE ns.segment_id IN ($lists) AND n.type='standard'
+            WHERE ns.segment_id IN ($lists) AND n.type='standard' AND n.id<>%d
             AND (n.status IN ('scheduled','sending') OR n.sent_at >= %s OR t.in_progress=1
             OR (q.id IS NOT NULL AND (t.status IS NULL OR t.status NOT IN ('completed','cancelled','paused')
-            OR t.processed_at >= %s AND t.status='completed'))) LIMIT 1", $day, $day);
+            OR t.processed_at >= %s AND t.status='completed')))
+            AND NOT EXISTS (SELECT 1 FROM {$this->db->prefix}starclock_runs r
+                WHERE r.adapter='mailpoet' AND r.external_id=n.id AND r.occurrence<%s
+                AND r.state IN ('closed','expired','paused','cancelled') AND n.status='sending'
+                AND (n.sent_at IS NULL OR n.sent_at<%s) AND t.in_progress=0 AND t.status IN ('paused','cancelled')
+                AND JSON_UNQUOTE(JSON_EXTRACT(r.payload,'$.policy'))=%s
+                AND JSON_UNQUOTE(JSON_EXTRACT(r.payload,'$.receipt'))=CAST(t.id AS CHAR)
+                AND (SELECT COUNT(*) FROM {$this->prefix}sending_queues other WHERE other.newsletter_id=n.id AND other.deleted_at IS NULL)=1
+                AND NOT EXISTS (SELECT 1 FROM {$this->db->prefix}starclock_attempts a WHERE a.run_id=r.id AND a.state='reserved'))
+            LIMIT 1", $ownCopy, $day, $day, $day, $day, QueueAdapter::POLICY);
         if ($conflict) {
             throw new RuntimeException('Für eine gewählte Liste gibt es einen weiteren Versand. Bitte MailPoet prüfen.');
         }
@@ -70,7 +79,9 @@ final class Audience
         return $this->rows("SELECT DISTINCT s.id, s.email, s.link_token FROM {$this->prefix}subscribers s
             JOIN {$this->prefix}subscriber_segment m ON m.subscriber_id=s.id
             WHERE m.segment_id IN ($lists) AND BINARY m.status='subscribed'
-            AND BINARY s.status='subscribed' AND s.deleted_at IS NULL"
+            AND BINARY s.status='subscribed' AND s.deleted_at IS NULL
+            AND s.confirmed_at IS NOT NULL AND YEAR(s.confirmed_at)>0 AND MONTH(s.confirmed_at)>0
+            AND DAYOFMONTH(s.confirmed_at)>0 AND s.confirmed_at<=UTC_TIMESTAMP()"
             . ($id === null ? '' : ' AND s.id=' . $id) . ' ORDER BY s.id');
     }
 
@@ -79,7 +90,7 @@ final class Audience
         return hash_hmac('sha256', strtolower($address), wp_salt('auth'));
     }
 
-    public function snapshot(SmtpTransport $transport): array
+    public function snapshot(?SmtpTransport $transport = null): array
     {
         $this->verifyLists();
         $repo = ContainerWrapper::getInstance()->get(SegmentSubscribersRepository::class);
@@ -95,14 +106,19 @@ final class Audience
         ksort($authorized);
         $snapshot = [];
         foreach ($this->members() as $row) {
-            $transport->checkAddress($row['email']);
+            if (!isset($authorized[(int)$row['id']]) || !is_email($row['email'])) {
+                throw new RuntimeException('Liste und bestätigter Kontakt stimmen nicht überein.');
+            }
+            $transport?->checkAddress($row['email']);
+            if ((new Blacklist())->isBlacklisted($row['email']) !== false) {
+                continue;
+            }
             if (!is_string($row['link_token']) || trim($row['link_token']) === '') {
                 throw new RuntimeException('Ein persönlicher Abmeldeschlüssel fehlt.');
             }
             $snapshot[(int)$row['id']] = self::identity($row['email']);
         }
-        if (!$snapshot || array_keys($snapshot) !== array_keys($authorized)
-            || count(array_unique($snapshot)) !== count($snapshot)) {
+        if (!$snapshot || count(array_unique($snapshot)) !== count($snapshot)) {
             throw new RuntimeException('Die bestätigten Empfänger sind leer oder nicht eindeutig.');
         }
         return $snapshot;
