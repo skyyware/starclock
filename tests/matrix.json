@@ -1,6 +1,7 @@
 {
   "mailpoet-current": {"wordpress": "7.2", "php": "8.3.37", "mailpoet": "5.48.0", "database": "MariaDB 10.11.20"},
   "mariadb-101119": {"wordpress": "7.2", "php": "8.3.37", "mailpoet": "5.48.0", "database": "MariaDB 10.11.19"},
+  "mariadb-cache": {"wordpress": "7.2", "php": "8.5.13", "mailpoet": "5.48.0", "database": "MariaDB 10.11.19"},
   "mysql-current": {"wordpress": "7.2", "php": "8.3.37", "mailpoet": "5.48.0", "database": "MySQL 8.4.13"},
   "mailpoet-previous": {"wordpress": "7.1.5", "php": "8.3.36", "mailpoet": "5.47.0", "database": "MariaDB 13.1.2"},
   "mailpoet-546": {"wordpress": "7.1.5", "php": "8.3.36", "mailpoet": "5.46.0", "database": "MariaDB 13.1.2"},

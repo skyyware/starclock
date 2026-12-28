@@ -66,6 +66,8 @@ The ZIP has normalized timestamps for reproducible hashes. If installing by dire
 
 The database reservation test must pass on both engines. It checks read-only and read-write transactions, disabled autocommit, another connection's lock, lock loss during insertion, unknown results and cleanup. A passing MariaDB report does not stand in for MySQL, or vice versa.
 
+For `mariadb-cache`, start a private MariaDB 10.11.19 instance with the query cache ON, 16 MiB of cache, and MIXED binary logging. Keep networking disabled and use only the private socket. Run no other workloads on this instance. The test requires cache hits on repeated receipt, plan and run reads, followed by successful reservation writes. The same case exercises the template-free SMTP capture and the real MailPoet worker. Do not change a deployed database configuration for this test.
+
 Provision a fresh installation with the guards above and activate only its exact MailPoet version. Starclock must remain inactive while the tests use controlled dates. Set `WP_HOME` and `WP_SITEURL` to `http://starclock-test.invalid`. Never copy a customer database.
 
 On macOS, pass the sandbox profile that denies outbound networking and permits only the private database socket:
@@ -75,7 +77,7 @@ python3 bin/verify.py --case current \
   --wp /absolute/path/to/synthetic-wordpress \
   --php /absolute/path/to/php \
   --wp-cli /absolute/path/to/wp-cli.phar \
-  --package .runtime/dist/starclock-0.3.1.zip \
+  --package .runtime/dist/starclock-0.3.2.zip \
   --sandbox /absolute/path/to/isolation.sb
 ```
 

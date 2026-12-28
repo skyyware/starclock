@@ -31,7 +31,15 @@ RESERVATION_CHECKS = {
     *(mode + suffix for mode in ('READ ONLY', 'READ WRITE')
       for suffix in (' transaction denies reservation', ' transaction was not ended by the guard')),
     *('Indeterminate connection result denies reservation: ' + kind for kind in ('missing', 'null', 'malformed')),
-    *('Indeterminate transaction probe denies reservation: ' + kind for kind in ('missing', 'unexpected', 'substituted')),
+    *('Indeterminate transaction probe denies reservation: ' + kind for kind in ('missing', 'unexpected', 'substituted', 'false idle')),
+    'Lock lost at preview insertion denies reservation', 'No synthetic preview receipt remains',
+    'Preview: Disabled autocommit denies reservation', 'Preview: READ ONLY transaction denies reservation',
+    'Preview: READ WRITE transaction denies reservation', 'Preview: Indeterminate transaction probe denies reservation: false idle',
+}
+CACHE_CHECKS = {
+    'Active 16 MiB query cache with MIXED binary logging', 'Repeated preview SELECT hits the cache',
+    'Warm preview insert and receipt update succeed', 'Only the synthetic receipt was removed',
+    'Repeated plan and run SELECTs hit the cache', 'Warm weekly reservation persists once',
 }
 
 
@@ -56,6 +64,8 @@ def check(package_hash, reports, matrix, expected_suite):
             raise ValueError('Required checks are missing.')
         if not RESERVATION_CHECKS.issubset(report['checks']['db-reservation'].get('checks', {})):
             raise ValueError('Database reservation evidence is incomplete.')
+        if report['case'] == 'mariadb-cache' and not CACHE_CHECKS.issubset(report['checks']['db-reservation']['checks']):
+            raise ValueError('Warm MariaDB cache evidence is incomplete.')
         for name, assertions in NATIVE_CHECKS.items():
             if not assertions.issubset(report['checks'][name].get('checks', {})):
                 raise ValueError(f'{name} evidence is incomplete.')

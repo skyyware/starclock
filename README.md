@@ -2,7 +2,7 @@
 
 Starclock schedules recurring newsletters. For each due week it gives MailPoet a fresh copy of the approved draft. MailPoet owns rendering, its native sending queue, the configured transport and reporting.
 
-Version 0.3.1. New schedules are paused. Installation does not approve a mailing, change a weekly time or create a server cron job.
+Version 0.3.2. New schedules are paused. Installation does not approve a mailing, change a weekly time or create a server cron job.
 
 Open source under the [MIT license](LICENSE). No license fees, license keys, or license activation. Retain the copyright and license notice when redistributing the plugin. WordPress and MailPoet retain their own licenses and are not bundled.
 

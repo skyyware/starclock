@@ -4,7 +4,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'bin'))
-from release_check import check, NATIVE_CHECKS, REQUIRED_CHECKS, RESERVATION_CHECKS
+from release_check import check, CACHE_CHECKS, NATIVE_CHECKS, REQUIRED_CHECKS, RESERVATION_CHECKS
 
 
 class ReleaseGateTest(unittest.TestCase):
@@ -48,6 +48,19 @@ class ReleaseGateTest(unittest.TestCase):
         del self.report['checks']['db-reservation']['checks']['READ ONLY transaction denies reservation']
         with self.assertRaises(ValueError):
             check('package', [self.report], self.matrix, 'suite')
+
+    def test_cache_evidence_is_mandatory(self):
+        case = 'mariadb-cache'
+        self.report['case'] = case
+        matrix = {case: self.matrix['one']}
+        checks = self.report['checks']['db-reservation']['checks']
+        checks.update(dict.fromkeys(CACHE_CHECKS, True))
+        self.assertEqual(check('package', [self.report], matrix, 'suite')['release_checks'], 'passed')
+        for name in CACHE_CHECKS:
+            del checks[name]
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                check('package', [self.report], matrix, 'suite')
+            checks[name] = True
 
     def test_partial_native_proof(self):
         for label, assertions in NATIVE_CHECKS.items():

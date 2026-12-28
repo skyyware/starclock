@@ -27,6 +27,7 @@ prefix = ['/usr/bin/sandbox-exec', '-f', str(args.sandbox.resolve())] if args.sa
 php = prefix + [str(args.php.resolve()), '-d', 'disable_functions=mail,exec,shell_exec,system,passthru,proc_open,popen']
 wp = php + [str(args.wp_cli.resolve()), f'--path={args.wp.resolve()}']
 env = os.environ.copy()
+env['STARCLOCK_TEST_WARM_CACHE'] = '1' if args.case == 'mariadb-cache' else '0'
 report = {'case': args.case, 'package_sha256': hashlib.sha256(args.package.read_bytes()).hexdigest(), 'suite_sha256': suite_hash(),
           'started_at': datetime.now(timezone.utc).isoformat(), 'passed': False, 'checks': {}, 'closeout': None}
 

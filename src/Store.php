@@ -183,8 +183,11 @@ final class Store
     private function idleConnection(): string
     {
         $connection = $this->lockedConnection();
-        $probe = 'SET TRANSACTION READ ONLY';
-        if ($this->db->query($probe) !== 0 || $this->db->last_query !== $probe || $this->db->last_error !== '') {
+        $maria = stripos($this->db->db_server_info(), 'MariaDB') !== false;
+        $probe = $maria ? 'SELECT @@SESSION.in_transaction' : 'SET TRANSACTION READ ONLY';
+        $rows = $this->db->query($probe);
+        if ($this->db->last_query !== $probe || $this->db->last_error !== ''
+            || ($maria ? $rows !== 1 || !in_array($this->db->get_var(), [0, '0'], true) : $rows !== 0)) {
             throw new RuntimeException('Der Transaktionszustand ist nicht eindeutig. Bitte den Lauf prüfen.');
         }
         return $connection;

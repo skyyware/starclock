@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.2 - 2026-12-28
+
+- Fix a MariaDB query cache failure that could block the technical test and weekly MailPoet queue. Starclock now checks the MariaDB transaction state without making the next transaction read-only.
+- Keep the MySQL transaction guard and require evidence of cache hits for both reservation paths. No change to consent, activation, scheduling or retries.
+
 ## 0.3.1 - 2026-12-21
 
 - Hand recurring standard campaigns to the native MailPoet queue. Preserve the master, existing schedule and manual activation boundary.

@@ -1,5 +1,9 @@
 # Verification results
 
+## MariaDB query cache
+
+With WordPress 7.2, PHP 8.5.13, MailPoet 5.48.0 and MariaDB 10.11.19, the 0.3.1 package failed to insert a technical receipt and a weekly task when the query cache was active. Both paths passed with the cache off in the isolated control. The 0.3.2 gate requires a warm-cache case in addition to the existing database matrix. See [the MariaDB session flag](https://mariadb.com/docs/server/reference/sql-statements/transactions/start-transaction) and [MySQL's next-transaction rules](https://dev.mysql.com/doc/refman/8.4/en/set-transaction.html), checked on 28 December 2026.
+
 ## Native MailPoet queue
 
 The 0.3.1 release check requires the actual native worker to stop at the time and rate limits, reserve no unused recipients, and continue from 65 to 67 in the synthetic capture. Its other cases cover consent changes, competing campaigns, concurrent ticks and ambiguous attempts. The technical single-recipient test compares its accepted Message-ID with the SMTP transcript. All reports must bind the same ZIP, suite and dependency combination. These are isolated product checks, not proof of a customer's configuration or inbox delivery.

@@ -8,7 +8,7 @@ The reserved `mailpoet` registration uses `QueueAdapter`. It duplicates a verifi
 
 MailPoet's batch-size hooks have no task argument. The adapter only narrows the iterator for a recognized owned task in the native worker. It leaves other callers, campaigns and the shared throttle settings alone. The final recipient filter refuses an owned batch larger than one. The native worker can therefore stop after any individual attempt without pre-reserving untouched subscribers. Retained reservations prevent a second attempt after an uncertain submission. Reconciliation never claims inbox delivery.
 
-The guard checks that the current connection owns the plan lock with autocommit enabled. It sets only the next transaction to read-only immediately before reading the plan. Both MySQL and MariaDB reject that statement inside an open transaction. The guard checks the run and connection again. The insert also checks lock ownership; a reconnect or an unknown result cannot authorize SMTP. The guard never commits or rolls back another caller's transaction.
+The current connection must own the plan lock with autocommit enabled. On MariaDB the guard reads the session's `in_transaction` flag and requires an exact zero. It does not change the next transaction: a cached read may not consume a one-shot read-only setting. MySQL 8.4 lacks this flag. Its existing guard sets only the next transaction to read-only before the plan or receipt read. MySQL rejects that statement in an open transaction. Both paths check the connection again and require lock ownership at insertion. An unknown result stops the operation. Neither path commits or rolls back a caller's transaction.
 
 ## Other providers
 
