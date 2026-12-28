@@ -4,6 +4,8 @@ declare(strict_types=1);
 namespace Starclock;
 
 use DateTimeImmutable;
+use MailPoet\Mailer\MailerLog;
+use MailPoet\Mailer\SendingLimitReachedException;
 use RuntimeException;
 use Throwable;
 
@@ -300,7 +302,7 @@ final class Engine
             if ($adapter instanceof QueueAdapter) {
                 $this->store->assertExclusive($plan, $run);
                 $this->store->guardHandoffs($plan, $run);
-                $adapter->audienceFor($plan['template_id'])->guardOtherSends($run['occurrence']);
+                $adapter->audienceFor($plan['template_id'])->guardOtherSends($run['occurrence'], 0, $plan['template_id']);
                 $run['members'] = $adapter->confirmed($plan['template_id']);
                 $run['policy'] = QueueAdapter::POLICY;
             }
@@ -368,6 +370,11 @@ final class Engine
             if ($plan['status'] !== 'active' || in_array($run['state'], ['paused','completed','cancelled','expired','closed'], true)) {
                 return [];
             }
+            if (MailerLog::isSendingLimitReached()) {
+                $message = __('Sending frequency limit has been reached.', 'mailpoet');
+                throw class_exists(SendingLimitReachedException::class)
+                    ? new SendingLimitReachedException($message) : new RuntimeException($message);
+            }
             try {
                 $source = $this->adapter('mailpoet');
                 if (!$source instanceof QueueAdapter || !$this->permits('mailpoet', $copyId, $now)
@@ -380,7 +387,7 @@ final class Engine
                     throw new RuntimeException('Die native Queue hat keinen Einzelaufruf bestätigt.');
                 }
                 $this->store->guardHandoffs($plan, $run);
-                $audience->guardOtherSends($run['occurrence'], $copyId);
+                $audience->guardOtherSends($run['occurrence'], $copyId, $plan['template_id']);
                 $allowed = [];
                 foreach ($subscribers as $subscriber) {
                     if (!$subscriber instanceof \MailPoet\Entities\SubscriberEntity) {

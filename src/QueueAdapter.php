@@ -7,6 +7,7 @@ use MailPoet\API\JSON\SuccessResponse;
 use MailPoet\API\JSON\v1\SendingQueue;
 use MailPoet\Cron\Workers\SendingQueue\SendingQueue as Worker;
 use MailPoet\Entities\ScheduledTaskEntity;
+use MailPoet\Mailer\MailerLog;
 use MailPoet\Newsletter\NewsletterSaveController;
 use MailPoet\Newsletter\NewsletterValidator;
 use MailPoet\Newsletter\Sending\SendingQueuesRepository;
@@ -43,6 +44,7 @@ final class QueueAdapter extends MailPoetAdapter implements Adapter
     {
         parent::available();
         foreach ([
+            MailerLog::class => ['isSendingLimitReached'],
             SendingQueue::class => ['add', 'pause'], NewsletterSaveController::class => ['duplicate', 'save'],
             NewsletterValidator::class => ['validate'], SendingQueuesRepository::class => ['updateCounts'],
             EntityManager::class => ['getConnection'], Worker::class => ['processSending', 'processQueue'],

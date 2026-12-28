@@ -2,7 +2,7 @@
 
 Starclock schedules recurring newsletters. For each due week it gives MailPoet a fresh copy of the approved draft. MailPoet owns rendering, its native sending queue, the configured transport and reporting.
 
-Version 0.3.2. New schedules are paused. Installation does not approve a mailing, change a weekly time or create a server cron job.
+Version 0.3.3. New schedules are paused. Installation does not approve a mailing, change a weekly time or create a server cron job.
 
 Open source under the [MIT license](LICENSE). No license fees, license keys, or license activation. Retain the copyright and license notice when redistributing the plugin. WordPress and MailPoet retain their own licenses and are not bundled.
 
@@ -42,6 +42,7 @@ Deleted plans disappear from the admin and cannot be opened through old links or
 
 - Requires PHP 8.1 or later and WordPress 6.5 or later. Individual sites in a multisite installation are supported. Network activation is blocked.
 - Starclock checks the MailPoet methods, list bindings, consent records, rendered links and transport profile. A missing capability or conflicting campaign stops the run. An unfamiliar version number alone does not stop the clock.
+- A different standard newsletter may share the fixed list and MailPoet’s rate limit. Its other lists never supply recipients to the weekly copy. A matching message, matching subject or unclear task stops the run for review.
 - Weekly schedules use an IANA time zone such as `Europe/Berlin`. A time skipped by a daylight-saving transition is omitted. A repeated time runs once, at its first occurrence.
 - The sending window limits late handoffs and pending recipients. It ends no later than midnight. Missed days are not retried.
 - Without an external trigger, WordPress-Cron depends on page visits. The operator must configure and verify the hosting provider's trigger. The internal options `starclock_last_tick` and `starclock_tick_error` retain diagnostic evidence. Blocked plans and missing or overdue ticks appear in persistent admin notices and **Tools → Site Health**. See the [WordPress cron documentation](https://developer.wordpress.org/plugins/cron/).

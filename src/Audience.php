@@ -48,14 +48,101 @@ final class Audience
         }
     }
 
-    public function guardOtherSends(string $day, int $ownCopy = 0): void
+    private static function normalizedText(string $html): string
+    {
+        $text = html_entity_decode(wp_strip_all_tags($html), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $text = preg_replace('/\[[^\]]*\]/u', '', $text) ?? '';
+        return mb_strtolower(preg_replace('/[^\p{L}\p{N}]+/u', '', remove_accents($text)) ?? '', 'UTF-8');
+    }
+
+    private static function messageText(mixed $blocks): ?string
+    {
+        if (!is_array($blocks) || !array_is_list($blocks)) {
+            return null;
+        }
+        $text = '';
+        foreach ($blocks as $block) {
+            $type = $block['type'] ?? null;
+            if ($type === 'container' && is_array($block['blocks'] ?? null)) {
+                $nested = self::messageText($block['blocks']);
+                if ($nested === null) {
+                    return null;
+                }
+                $text .= $nested;
+            } elseif ($type === 'text' && is_string($block['text'] ?? null)) {
+                $text .= self::normalizedText($block['text']);
+            } elseif (!in_array($type, ['header','footer','button','image','divider','spacer','social'], true)) {
+                return null;
+            }
+        }
+        return $text;
+    }
+
+    private function independentCampaign(array $row, int $masterId): bool
+    {
+        if ($masterId < 1 || (int)$row['id'] === $masterId || $row['parent_id'] !== null || $row['deleted_at'] !== null
+            || !$row['task_id'] || $row['task_type'] !== 'sending' || $row['task_deleted'] !== null || $row['owned']
+            || $row['ambiguous'] || $row['filtered'] || $row['bad_lists'] || $row['segment_id'] === null
+            || $this->lists !== [(int)$row['segment_id']] || (int)$row['count_total'] < 1) {
+            return false;
+        }
+        $sending = $row['status'] === 'sending' && $row['task_status'] === null && $row['processed_at'] === null
+            && $row['sent_at'] === null && (int)$row['count_to_process'] > 0;
+        $sent = $row['status'] === 'sent' && $row['task_status'] === 'completed' && $row['processed_at']
+            && $row['sent_at'] && !$row['in_progress'] && (string)$row['count_to_process'] === '0';
+        if (!$sending && !$sent) {
+            return false;
+        }
+        foreach ([$row['queue_meta'], $row['task_meta']] as $raw) {
+            $meta = $raw === null ? [] : json_decode($raw, true);
+            if (!is_array($meta) || array_diff(array_keys($meta), ['campaignId','templatedSendingDisabled'])) {
+                return false;
+            }
+        }
+        $subject = self::normalizedText((string)$this->mail->getSubject());
+        $otherSubject = self::normalizedText((string)$row['subject']);
+        $body = json_decode((string)$row['body'], true);
+        $text = self::messageText($this->mail->getBody()['content']['blocks'] ?? null);
+        $otherText = self::messageText($body['content']['blocks'] ?? null);
+        if ($text === null || $otherText === null
+            || str_contains($subject, $otherSubject) || str_contains($otherSubject, $subject)
+            || str_contains($text, $otherText) || str_contains($otherText, $text)) {
+            return false;
+        }
+        $members = $this->rows("SELECT COUNT(*) AS total, COUNT(DISTINCT s.email) AS addresses,
+            SUM(EXISTS (SELECT 1 FROM {$this->prefix}newsletter_segment sel
+                JOIN {$this->prefix}subscriber_segment m ON m.segment_id=sel.segment_id
+                WHERE sel.newsletter_id=%d AND m.subscriber_id=ts.subscriber_id)) AS listed,
+            SUM(ts.processed=1) AS finished, SUM(ts.processed=0) AS pending
+            FROM {$this->prefix}scheduled_task_subscribers ts
+            LEFT JOIN {$this->prefix}subscribers s ON s.id=ts.subscriber_id AND s.deleted_at IS NULL AND s.email<>''
+            WHERE ts.task_id=%d", $row['id'], $row['task_id']);
+        return count($members) === 1 && $members[0]['total'] === $row['count_total']
+            && $members[0]['addresses'] === $row['count_total'] && $members[0]['listed'] === $row['count_total']
+            && $members[0]['finished'] === $row['count_processed'] && $members[0]['pending'] === $row['count_to_process'];
+    }
+
+    public function guardOtherSends(string $day, int $ownCopy = 0, int $masterId = 0): void
     {
         $lists = implode(',', $this->lists);
-        $conflict = $this->rows("SELECT n.id FROM {$this->prefix}newsletters n
-            JOIN {$this->prefix}newsletter_segment ns ON ns.newsletter_id=n.id
+        $conflicts = $this->rows("SELECT n.id, n.status, n.subject, n.body, n.parent_id, n.deleted_at, n.sent_at, ns.segment_id,
+            t.id AS task_id, t.type AS task_type, t.status AS task_status, t.deleted_at AS task_deleted,
+            t.in_progress, t.processed_at, t.meta AS task_meta, q.meta AS queue_meta, q.count_total, q.count_processed, q.count_to_process,
+            EXISTS (SELECT 1 FROM {$this->prefix}newsletter_segment sel
+                LEFT JOIN {$this->prefix}segments s ON s.id=sel.segment_id AND s.type='default' AND s.deleted_at IS NULL
+                WHERE sel.newsletter_id=n.id AND s.id IS NULL) AS bad_lists,
+            EXISTS (SELECT 1 FROM {$this->prefix}newsletter_option o
+                LEFT JOIN {$this->prefix}newsletter_option_fields f ON f.id=o.option_field_id
+                WHERE o.newsletter_id=n.id AND (f.id IS NULL OR f.name='filterSegmentId' AND COALESCE(o.value,'') NOT IN ('','0'))) AS filtered,
+            EXISTS (SELECT 1 FROM {$this->prefix}sending_queues alt WHERE alt.id<>q.id AND alt.deleted_at IS NULL
+                AND (alt.newsletter_id=n.id OR alt.task_id=t.id)) AS ambiguous,
+            EXISTS (SELECT 1 FROM {$this->db->prefix}starclock_runs x WHERE x.adapter='mailpoet' AND x.external_id=n.id) AS owned
+            FROM {$this->prefix}newsletters n
+            LEFT JOIN {$this->prefix}newsletter_segment ns ON ns.newsletter_id=n.id
             LEFT JOIN {$this->prefix}sending_queues q ON q.newsletter_id=n.id AND q.deleted_at IS NULL
             LEFT JOIN {$this->prefix}scheduled_tasks t ON t.id=q.task_id
-            WHERE ns.segment_id IN ($lists) AND n.type='standard' AND n.id<>%d
+            WHERE (ns.segment_id IN ($lists) OR ns.newsletter_id IS NULL OR n.id=%d OR n.parent_id=%d)
+            AND n.type='standard' AND n.id<>%d
             AND (n.status IN ('scheduled','sending') OR n.sent_at >= %s OR t.in_progress=1
             OR (q.id IS NOT NULL AND (t.status IS NULL OR t.status NOT IN ('completed','cancelled','paused')
             OR t.processed_at >= %s AND t.status='completed')))
@@ -66,10 +153,12 @@ final class Audience
                 AND JSON_UNQUOTE(JSON_EXTRACT(r.payload,'$.policy'))=%s
                 AND JSON_UNQUOTE(JSON_EXTRACT(r.payload,'$.receipt'))=CAST(t.id AS CHAR)
                 AND (SELECT COUNT(*) FROM {$this->prefix}sending_queues other WHERE other.newsletter_id=n.id AND other.deleted_at IS NULL)=1
-                AND NOT EXISTS (SELECT 1 FROM {$this->db->prefix}starclock_attempts a WHERE a.run_id=r.id AND a.state='reserved'))
-            LIMIT 1", $ownCopy, $day, $day, $day, $day, QueueAdapter::POLICY);
-        if ($conflict) {
-            throw new RuntimeException('Für eine gewählte Liste gibt es einen weiteren Versand. Bitte MailPoet prüfen.');
+                AND NOT EXISTS (SELECT 1 FROM {$this->db->prefix}starclock_attempts a WHERE a.run_id=r.id AND a.state='reserved'))",
+            $masterId, $masterId, $ownCopy, $day, $day, $day, $day, QueueAdapter::POLICY);
+        foreach ($conflicts as $conflict) {
+            if (!$this->independentCampaign($conflict, $masterId)) {
+                throw new RuntimeException('Für eine gewählte Liste gibt es einen weiteren Versand. Bitte MailPoet prüfen.');
+            }
         }
     }
 

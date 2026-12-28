@@ -57,15 +57,16 @@ $capture = static function (PHPMailer $mailer) use (&$captured, $tag): PHPMailer
 $planId = 0;
 $own = [];
 $foreign = null;
+$independent = null;
 $batches = [];
 $clock = new DateTimeImmutable('2029-01-01 18:30 Europe/Berlin');
-$guard = static function ($batch, $mail, $task) use ($engine, &$clock, &$batches, &$foreign) {
+$guard = static function ($batch, $mail, $task) use ($engine, &$clock, &$batches, &$foreign, &$independent) {
     $id = (int)$mail->getId();
     $batches[$id][] = count($batch);
     $result = $engine->queueRecipients($batch, $id, $task, $clock);
-    if ($id === $foreign) {
+    if ($id === $foreign || $id === $independent) {
         if ($batch !== $result) { throw new RuntimeException('Changed foreign batch'); }
-        return [];
+        if ($id === $foreign) { return []; }
     }
     return $result;
 };
@@ -89,7 +90,7 @@ try {
     $list = new SegmentEntity($tag, 'default', 'Synthetic');
     $em->persist($list);
     $subs = $links = [];
-    $keys = array_merge(range(1, 67), ['missing','future','bounced','removed','outside','late-confirm','late-optout']);
+    $keys = array_merge(range(1, 67), ['missing','future','bounced','removed','outside','late-confirm','late-optout','foreign-only']);
     foreach ($keys as $key) {
         $s = new SubscriberEntity();
         $s->setEmail($tag . '-' . $key . '@stage.dev');
@@ -98,9 +99,9 @@ try {
         if ($key !== 'missing') { $s->setConfirmedAt(new DateTime($key === 'future' ? '+5 years' : '2020-01-01 UTC')); }
         $em->persist($s);
         $subs[$key] = $s;
-        if ($key !== 'outside') {
+        if (!in_array($key, ['outside','foreign-only'], true)) {
             $links[$key] = new SubscriberSegmentEntity($list, $s, $key === 'removed' ? 'unsubscribed' : 'subscribed');
-            $em->persist($links[$key]);
+            if ($key === 1) { $em->persist($links[$key]); }
         }
     }
     $em->flush();
@@ -123,6 +124,139 @@ try {
     try { $engine->action($planId, $plan['revision'], 'enable', $clock); } catch (RuntimeException) { $denied = true; }
     $check('Earlier transport approval is not reused', $denied && $store->history($planId) === []);
     foreach (['review','enable'] as $action) { $plan = $engine->action($planId, $plan['revision'], $action, $clock->modify('-1 minute')); }
+    $otherLists = [$list];
+    foreach (range(1, 4) as $number) {
+        $otherLists[$number] = new SegmentEntity($tag . '-other-' . $number, 'default', 'Synthetic');
+        $em->persist($otherLists[$number]);
+    }
+    $em->persist(new SubscriberSegmentEntity($otherLists[1], $subs[1], 'subscribed'));
+    $em->persist(new SubscriberSegmentEntity($otherLists[2], $subs['foreign-only'], 'subscribed'));
+    $em->persist(new SubscriberSegmentEntity($otherLists[3], $subs['foreign-only'], 'subscribed'));
+    $em->flush();
+    $otherBody = $body;
+    $otherBody['content']['blocks'][0]['text'] = '<p>Independent annual gathering</p><p>[link:subscription_unsubscribe]</p>';
+    $other = $save->save(['type'=>'standard','subject'=>'Annual gathering','body'=>wp_json_encode($otherBody),'sender_name'=>'Synthetic',
+        'sender_address'=>$tag.'-sender@stage.dev','reply_to_name'=>'Synthetic','reply_to_address'=>$tag.'-reply@stage.dev',
+        'segments'=>array_map(static fn($segment) => ['id'=>$segment->getId()], $otherLists)]);
+    $independent = (int)$other->getId();
+    $own[] = $independent;
+    $c->get(SendingQueue::class)->add(['newsletter_id'=>$independent]);
+    $otherQueue = $repo->findOneById($independent)->getLatestQueue();
+    $otherTask = $otherQueue->getTask();
+    $otherTask->setPriority(1);
+    foreach ($links as $key=>$link) { if ($key !== 1) { $em->persist($link); } }
+    $em->flush();
+    $check('Five foreign lists share one member with the master', count($other->getSegmentIds()) === 5
+        && $nativeIds($otherTask->getId()) === [(int)$subs[1]->getId(), (int)$subs['foreign-only']->getId()]);
+    $audience = $adapter->audienceFor($masterId);
+    $guarded = static function () use ($audience, $masterId, $clock): bool {
+        try {
+            $audience->guardOtherSends($clock->format('Y-m-d'), 0, $masterId);
+            return false;
+        } catch (RuntimeException $e) {
+            if (!str_contains($e->getMessage(), 'weiteren Versand')) { throw $e; }
+            return true;
+        }
+    };
+    $check('Different active content on the same list permits a native handoff', !$guarded());
+    $denied = false;
+    try {
+        $audience->guardOtherSends($clock->format('Y-m-d'), 0, $independent);
+    } catch (RuntimeException $e) {
+        $denied = str_contains($e->getMessage(), 'weiteren Versand');
+    }
+    $check('Identical master blocked', $denied);
+    $otherTable = $wpdb->prefix . 'mailpoet_newsletters';
+    $otherBefore = $wpdb->get_row($wpdb->prepare("SELECT subject, body, status, sent_at FROM $otherTable WHERE id=%d", $independent), ARRAY_A);
+    $variant = $body;
+    $variant['content']['blocks'][0]['text'] = '<p><b>Synthetic</b> weekly MESSAGE!</p><p>[link:subscription_unsubscribe]</p>';
+    $restyled = $variant;
+    $restyled['content']['blocks'] = [
+        ['type'=>'header','text'=>'Browser link'],
+        ['type'=>'container','blocks'=>$variant['content']['blocks']],
+        ['type'=>'footer','text'=>'Other subscription settings'],
+    ];
+    $metadataOnly = $body;
+    $metadataOnly['content']['blocks'] = [['type'=>'image','styles'=>['text'=>'A different value']]];
+    $unknown = $otherBody;
+    $unknown['content']['blocks'][] = ['type'=>'container','blocks'=>[['type'=>'unknown']]];
+    foreach ([
+        'Retitled copy' => ['body'=>wp_json_encode($body)],
+        'Reformatted copy' => ['body'=>wp_json_encode($variant)],
+        'Matching subject' => ['subject'=>$master->getSubject()],
+        'Missing content' => ['body'=>null],
+        'Unrecognized content' => ['body'=>'{}'],
+        'Altered header and footer' => ['body'=>wp_json_encode($restyled)],
+        'Metadata without message' => ['body'=>wp_json_encode($metadataOnly)],
+        'Unknown nested content' => ['body'=>wp_json_encode($unknown)],
+        'Another child of the master' => ['parent_id'=>$masterId],
+    ] as $name => $change) {
+        try {
+            $check($name . ' staged', $wpdb->update($otherTable, $change, ['id'=>$independent]) === 1);
+            $check($name . ' blocked', $guarded());
+        } finally {
+            $wpdb->update($otherTable, $otherBefore + ['parent_id'=>null], ['id'=>$independent]);
+        }
+    }
+    $taskTable = $wpdb->prefix . 'mailpoet_scheduled_tasks';
+    $queueTable = $wpdb->prefix . 'mailpoet_sending_queues';
+    $foreignState = static fn() => [
+        $wpdb->get_row($wpdb->prepare("SELECT * FROM $otherTable WHERE id=%d", $independent), ARRAY_A),
+        $wpdb->get_row($wpdb->prepare("SELECT * FROM $taskTable WHERE id=%d", $otherTask->getId()), ARRAY_A),
+        $wpdb->get_row($wpdb->prepare("SELECT * FROM $queueTable WHERE id=%d", $otherQueue->getId()), ARRAY_A),
+        $nativeIds($otherTask->getId(), false),
+    ];
+    $activeState = $foreignState();
+    $otherId = $otherTask->getId();
+    $segmentTable = $wpdb->prefix . 'mailpoet_newsletter_segment';
+    $selection = $wpdb->get_results($wpdb->prepare("SELECT * FROM $segmentTable WHERE newsletter_id=%d", $independent), ARRAY_A);
+    $membersTable = $wpdb->prefix . 'mailpoet_scheduled_task_subscribers';
+    $taskRow = $activeState[1];
+    $queueRow = $activeState[2];
+    unset($taskRow['id'], $queueRow['id']);
+    $check('Second task staged', $wpdb->insert($taskTable, $taskRow) === 1);
+    $extra = $wpdb->insert_id;
+    try {
+        $queueRow['task_id'] = $extra;
+        $check('Second queue staged', $wpdb->insert($queueTable, $queueRow) === 1);
+        $check('Multiple queues blocked', $guarded());
+    } finally {
+        $wpdb->delete($queueTable, ['task_id'=>$extra, 'newsletter_id'=>$independent]);
+        $wpdb->delete($taskTable, ['id'=>$extra]);
+    }
+    try {
+        $check('Invalid segment staged', $wpdb->insert($segmentTable, ['newsletter_id'=>$independent, 'segment_id'=>0]) === 1);
+        $check('Ambiguous list blocked', $guarded());
+    } finally {
+        $wpdb->delete($segmentTable, ['newsletter_id'=>$independent, 'segment_id'=>0]);
+    }
+    try {
+        $check('Missing segment staged', $wpdb->delete($segmentTable, ['newsletter_id'=>$independent]) === 5);
+        $check('Missing list blocked', $guarded());
+    } finally {
+        foreach ($selection as $segment) { $wpdb->insert($segmentTable, $segment); }
+    }
+    try {
+        $check('Unassigned recipient staged', $wpdb->update($membersTable, ['subscriber_id'=>$subs['outside']->getId()],
+            ['task_id'=>$otherId,'subscriber_id'=>$subs[1]->getId()]) === 1);
+        $check('Unassigned recipient blocked', $guarded());
+    } finally {
+        $wpdb->update($membersTable, ['subscriber_id'=>$subs[1]->getId()], ['task_id'=>$otherId,'subscriber_id'=>$subs['outside']->getId()]);
+    }
+    foreach ([
+        'Wrong task type'=>[$taskTable, $activeState[1], ['type'=>'bounce']],
+        'Paused task'=>[$taskTable, $activeState[1], ['status'=>'paused']],
+        'Inconsistent count'=>[$queueTable, $activeState[2], ['count_total'=>3]],
+        'Replay'=>[$queueTable, $activeState[2], ['meta'=>'{"latest_newsletter_replay":true}']],
+    ] as $label=>[$table, $original, $change]) {
+        try {
+            $check($label . ' staged', $wpdb->update($table, $change, ['id'=>$original['id']]) === 1);
+            $check($label . ' blocked', $guarded());
+        } finally {
+            $wpdb->update($table, $original, ['id'=>$original['id']]);
+        }
+    }
+    $check('Restored independent job is eligible', !$guarded() && $activeState === $foreignState());
     $first = $engine->tick($clock);
     $run = $store->history($planId)[0];
     if ($run['state'] !== 'queued') { throw new RuntimeException('Native handoff: ' . wp_json_encode($first)); }
@@ -132,11 +266,47 @@ try {
     $expectedIds = array_map(fn($k) => (int)$subs[$k]->getId(), array_merge(range(1,67), ['late-confirm','late-optout']));
     sort($expectedIds);
     $check('Only confirmed active fixed-list members enter native queue', $ids === $expectedIds && $attempts($run) === 0);
+    $check('No foreign-only recipient enters the owned job', !in_array((int)$subs['foreign-only']->getId(), $ids, true));
     $check('Repeated tick does not enqueue a second copy', $engine->tick($clock) === [] && count($store->history($planId)) === 1);
+    $check('Owned handoff leaves active foreign job intact', $foreignState() === $activeState);
     $subs['late-confirm']->setConfirmedAt(null);
     $links['late-optout']->setStatus('unsubscribed');
     $em->flush();
     $worker = $c->get(Worker::class);
+    $log = MailerLog::getMailerLog();
+    $log['sent'] = [gmdate('Y-m-d H:i:s') => 63];
+    MailerLog::updateMailerLog($log);
+    $limit = null;
+    try { $worker->process(); } catch (Exception $e) { $limit = $e; }
+    $check('Foreign last slot leaves owned queue unreserved', $limit && str_contains($limit->getMessage(), 'frequency limit')
+        && $captured === [$subs[1]->getEmail(), $subs['foreign-only']->getEmail()] && $attempts($run) === 0 && MailerLog::sentSince(60) === 65
+        && $store->run($run['id'])['state'] === 'queued' && $store->plan($planId)['status'] === 'active');
+    $captured = [];
+    [$sent, $finished, $doneQueue, $remaining] = $foreignState();
+    $check('Real foreign task completed', $sent['status'] === 'sent' && $finished['status'] === 'completed'
+        && $sent['sent_at'] && $finished['processed_at'] && !$remaining && (int)$doneQueue['count_processed'] === 2);
+    $today = $clock->format('Y-m-d H:i:s');
+    $wpdb->update($otherTable, ['sent_at'=>$today], ['id'=>$independent]);
+    $wpdb->update($taskTable, ['processed_at'=>$today], ['id'=>$otherTask->getId()]);
+    $completedState = $foreignState();
+    $copyGuard = static function () use ($adapter, $masterId, $clock, $copy): void {
+        $adapter->audienceFor($copy)->guardOtherSends($clock->format('Y-m-d'), $copy, $masterId);
+    };
+    $copyGuard();
+    $check('Independent completed campaign does not lock the day', $completedState === $foreignState());
+    try {
+        $check('Completed duplicate staged', $wpdb->update($otherTable,
+            ['body'=>wp_json_encode($body), 'updated_at'=>'2020-01-01 00:00:00'], ['id'=>$independent]) === 1);
+        $denied = false;
+        try { $copyGuard(); } catch (RuntimeException $e) { $denied = str_contains($e->getMessage(), 'weiteren Versand'); }
+        $check('Completed duplicate still blocks', $denied);
+    } finally {
+        $wpdb->update($otherTable, ['body'=>$completedState[0]['body'], 'updated_at'=>$completedState[0]['updated_at']], ['id'=>$independent]);
+    }
+    $check('Duplicate fixture restored before worker', $completedState === $foreignState());
+    $log = MailerLog::getMailerLog();
+    $log['sent'] = [gmdate('Y-m-d H:i:s', time()-120) => 65];
+    MailerLog::updateMailerLog($log);
     $timeout = null;
     try { $worker->process(microtime(true) - 17); } catch (Exception $e) { $timeout = $e; }
     $check('Native 20-second stop reserves only attempted recipients', $timeout && str_contains($timeout->getMessage(), 'maximum execution time')
@@ -158,6 +328,7 @@ try {
     $actual = $captured;
     sort($actual);
     $check('Worker resumes with 66 and 67 exactly once', $actual === $wanted && $attempts($run) === 67 && !($nativeIds($run['receipt'], false)));
+    $check('Owned worker leaves completed foreign job intact', $completedState === $foreignState());
     $check('Opt-out and lost confirmation suppress pending recipients', !in_array($subs['late-confirm']->getEmail(), $captured, true)
         && !in_array($subs['late-optout']->getEmail(), $captured, true));
     $engine->tick($clock->modify('+3 minutes'));

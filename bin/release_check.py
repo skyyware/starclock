@@ -6,6 +6,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 NATIVE_CHECKS = {
     'native-queue': {'Production default uses the native queue', 'Only confirmed active fixed-list members enter native queue',
+                     'Five foreign lists share one member with the master', 'No foreign-only recipient enters the owned job',
+                     'Different active content on the same list permits a native handoff', 'Identical master blocked',
+                     'Multiple queues blocked', 'Ambiguous list blocked', 'Missing list blocked', 'Unassigned recipient blocked',
+                     *(label + ' blocked' for label in ('Retitled copy', 'Reformatted copy', 'Matching subject', 'Missing content',
+                       'Unrecognized content', 'Altered header and footer', 'Metadata without message', 'Unknown nested content',
+                       'Another child of the master', 'Wrong task type', 'Paused task', 'Inconsistent count', 'Replay')),
+                     'Owned handoff leaves active foreign job intact', 'Foreign last slot leaves owned queue unreserved',
+                     'Real foreign task completed', 'Independent completed campaign does not lock the day',
+                     'Completed duplicate still blocks', 'Duplicate fixture restored before worker',
+                     'Owned worker leaves completed foreign job intact',
                      'Native 20-second stop reserves only attempted recipients', 'At the native rate stop only 65 attempts exist',
                      'Still throttled worker creates no next reservation', 'Worker resumes with 66 and 67 exactly once',
                      'Unowned native task keeps its regular batch size', 'Earlier transport approval is not reused',

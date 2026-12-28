@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.3 - Unreleased
+
+- Allow a distinct standard campaign to overlap the approved list through one or more fixed lists, even after completion. Keep duplicates and ambiguous jobs blocked.
+- Check MailPoet’s shared rate limit before reserving an owned attempt when another campaign uses the last slot.
+
 ## 0.3.2 - 2026-12-28
 
 - Fix a MariaDB query cache failure that could block the technical test and weekly MailPoet queue. Starclock now checks the MariaDB transaction state without making the next transaction read-only.
